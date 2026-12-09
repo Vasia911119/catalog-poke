@@ -1,15 +1,26 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { fetchPokemonList, type Pokemon } from '../api/pokemon'
 
-type State =
-  | { status: 'loading'; data: null; error: null }
+type LoadState =
+  | { status: 'idle'; data: null; error: null }
   | { status: 'error'; data: null; error: Error }
   | { status: 'success'; data: Pokemon[]; error: null }
 
-export function usePokemonList(): State {
-  const [state, setState] = useState<State>({ status: 'loading', data: null, error: null })
+type State = LoadState | { status: 'loading'; data: null; error: null }
+
+const IDLE: LoadState = { status: 'idle', data: null, error: null }
+
+/**
+ * Loads the full Pokémon list once, the first time `enabled` is true (search needs every name).
+ * After that the list stays loaded even if `enabled` becomes false.
+ */
+export function usePokemonList(enabled: boolean): State & { retry: () => void } {
+  const [state, setState] = useState<LoadState>(IDLE)
+  const [attempt, setAttempt] = useState(0)
+  const shouldLoad = enabled && state.status === 'idle'
 
   useEffect(() => {
+    if (!shouldLoad) return
     const controller = new AbortController()
 
     fetchPokemonList(controller.signal)
@@ -28,7 +39,15 @@ export function usePokemonList(): State {
       })
 
     return () => controller.abort()
+    // `attempt` restarts the request after retry().
+  }, [shouldLoad, attempt])
+
+  const retry = useCallback(() => {
+    setState(IDLE)
+    setAttempt((n) => n + 1)
   }, [])
 
-  return state
+  // "loading" is derived: a request is in flight whenever the list is wanted and not loaded yet.
+  const current: State = shouldLoad ? { status: 'loading', data: null, error: null } : state
+  return { ...current, retry }
 }

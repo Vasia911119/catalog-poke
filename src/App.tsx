@@ -1,27 +1,96 @@
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { filterPokemonByName, getFallbackImageUrls, PAGE_SIZE, type Pokemon } from './api/pokemon'
 import { ErrorMessage } from './components/ErrorMessage'
+import { LoadMoreTrigger } from './components/LoadMoreTrigger'
 import { Loader } from './components/Loader'
 import { PokemonCard } from './components/PokemonCard'
+import { RetryMessage } from './components/RetryMessage'
+import { ScrollToTopButton } from './components/ScrollToTopButton'
+import { SearchInput } from './components/SearchInput'
 import { usePokemonList } from './hooks/usePokemonList'
+import { usePokemonPages } from './hooks/usePokemonPages'
+
+const NO_POKEMON: Pokemon[] = []
 
 function App() {
-  const { status, data } = usePokemonList()
+  const pages = usePokemonPages()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const [query, setQuery] = useState('')
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const searching = query.trim() !== ''
+  // The full list is loaded only when the user starts to search.
+  const all = usePokemonList(searching)
+
+  const changeQuery = (value: string) => {
+    setQuery(value)
+    setVisibleCount(PAGE_SIZE)
+  }
+  const showMoreResults = useCallback(() => setVisibleCount((count) => count + PAGE_SIZE), [])
+
+  // Fallback images come from the list the cards are taken from: earlier entries with the same base name.
+  const source = searching ? (all.status === 'success' ? all.data : NO_POKEMON) : pages.items
+  const fallbacks = useMemo(() => getFallbackImageUrls(source), [source])
+
+  const renderGrid = (list: Pokemon[]) => (
+    <ul className="mx-auto grid max-w-6xl grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      {list.map((pokemon) => (
+        <PokemonCard key={pokemon.id} pokemon={pokemon} fallbackImageUrls={fallbacks.get(pokemon.id)} />
+      ))}
+    </ul>
+  )
+
+  let results: ReactNode
+  if (!searching) {
+    results = (
+      <>
+        {renderGrid(pages.items)}
+        {pages.loadingMore && <Loader />}
+        {pages.loadMoreFailed && (
+          <RetryMessage text="Не вдалося завантажити більше покемонів." onRetry={pages.loadMore} />
+        )}
+        {pages.hasMore && !pages.loadingMore && !pages.loadMoreFailed && (
+          <LoadMoreTrigger key={`page-${pages.pagesLoaded}`} onVisible={pages.loadMore} />
+        )}
+      </>
+    )
+  } else if (all.status === 'error') {
+    results = <RetryMessage text="Не вдалося завантажити список для пошуку." onRetry={all.retry} />
+  } else if (all.status !== 'success') {
+    results = <Loader />
+  } else {
+    const matches = filterPokemonByName(all.data, query)
+    results =
+      matches.length === 0 ? (
+        <p className="text-center text-slate-600">Покемонів за даним іменем не знайдено.</p>
+      ) : (
+        <>
+          {renderGrid(matches.slice(0, visibleCount))}
+          {matches.length > visibleCount && (
+            <LoadMoreTrigger key={`search-${visibleCount}`} onVisible={showMoreResults} />
+          )}
+        </>
+      )
+  }
 
   return (
     <main className="min-h-screen bg-slate-100 px-4 py-8">
-      <h1 className="mb-8 text-center text-3xl font-bold text-slate-900">Каталог покемонів</h1>
+      {/* tabIndex -1: the scroll-to-top button moves focus here; the heading is not in the Tab order. */}
+      <h1 ref={headingRef} tabIndex={-1} className="mb-8 text-center text-3xl font-bold text-slate-900 outline-none">
+        Каталог покемонів
+      </h1>
 
-      {status === 'loading' && <Loader />}
-      {status === 'error' && <ErrorMessage />}
-      {status === 'success' && data.length === 0 && (
+      {pages.status === 'loading' && <Loader />}
+      {pages.status === 'error' && <ErrorMessage onRetry={pages.retry} />}
+      {pages.status === 'success' && pages.items.length === 0 && (
         <p className="text-center text-slate-600">Покемонів не знайдено.</p>
       )}
-      {status === 'success' && data.length > 0 && (
-        <ul className="mx-auto grid max-w-6xl grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {data.map((pokemon) => (
-            <PokemonCard key={pokemon.id} pokemon={pokemon} />
-          ))}
-        </ul>
+      {pages.status === 'success' && pages.items.length > 0 && (
+        <>
+          <SearchInput value={query} onChange={changeQuery} />
+          {results}
+        </>
       )}
+      <ScrollToTopButton focusTargetRef={headingRef} />
     </main>
   )
 }
