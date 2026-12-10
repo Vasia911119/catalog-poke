@@ -11,7 +11,7 @@ type State = LoadState | { status: 'loading'; data: null; error: null }
 const IDLE: LoadState = { status: 'idle', data: null, error: null }
 
 /**
- * Loads the full Pokémon list once, the first time `enabled` is true (search needs every name).
+ * Loads the full Pokémon list once, the first time `enabled` is true (search or type filtering needs every Pokémon).
  * After that the list stays loaded even if `enabled` becomes false.
  */
 export function usePokemonList(enabled: boolean): State & { retry: () => void } {

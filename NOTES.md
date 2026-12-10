@@ -682,3 +682,558 @@ New `src/components/PokemonDetailsModal.tsx` (custom overlay; jsdom has no `HTML
 - Натиснув Shift+Tab: фокус на «Закрити».
 - Натиснув Esc: модалка закрилась, фокус на картці «Бульбазавр», `inert`, відступ і `overflow` прибрано; картка на x = 371 px (гіпотеза: збільшення при наведенні, курсор лишився на картці).
 - Прочитав консоль: помилок немає.
+
+## Feature 5
+
+### Prompt
+
+Додай таби перед картками з типами покемонів, до прикладу коли вибрано вогонь, то залишаються лише вогняні покемони і так далі
+Готово, коли ти зібрав усі типи покемонів, вивів таби з ними, таби зроби в стилістиці теми покемонів, відповідно відразу варіанти під темну і світлу тему мають бути вмонтовані, також має бути ховер фокус при инаведенні на таби, анімація як з картками.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 5» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Plan: Feature 5 — таби за типами покемонів
+
+##### Context
+
+Каталог зараз має пошук за іменем, infinite scroll, картки, modal, світлу/темну тему й анімацію карток. Типи покемонів є в `PokemonDetailsModal`, але не завантажені для карток. Список `Pokemon` не містить `types`.
+
+PokeAPI `GET /api/v2/pokemon` не повертає типи. Типи потрібно зібрати окремо з `GET /api/v2/type?limit=100000` і `GET` type detail. PokeAPI type detail має `pokemon[].pokemon.url`, `pokemon[].pokemon.name`, `pokemon[].slot`. ID покемона можна отримати з `pokemon.url`. Один покемон може мати кілька типів. Його потрібно додати до кожного відповідного типу.
+
+Я read-only перевірив поточний PokeAPI. Зараз API має 21 type resource. Тільки 18 мають `pokemon` list. `stellar`, `unknown`, `shadow` мають `pokemon: []`. Реалізація не буде хардкодити фінальний список. Вона рендерить усі type resources, у яких `pokemon` list не порожній.
+
+Відповіді користувача:
+
+1. Фільтрація має охоплювати **увесь каталог**, не лише завантажені картки.
+2. Вибраний тип **поєднується з пошуком за іменем**.
+3. Перший таб **«Усі»** скидає фільтр типу.
+4. Таби мають **Pokémon-стиль і кольори типів**.
+5. Потрібні **світла і темна тема**, **hover**, **focus**, **анімація як у картках**.
+
+Інші припущення:
+
+- Назви типів беремо з наявного `TYPE_NAMES`; мова UI — українська.
+- Внутрішнє значення табу — API type name, наприклад `fire`; показувана назва — `Вогняний`.
+- Вибраний `fire` залишає покемонів, у яких `fire` є одним із типів.
+- `Усі` має ім'я `all`, але значення стану буде `null`, не type name `all`.
+- Порядок типів зберігаємо з PokeAPI; «Усі» перший.
+- `Pokemon`, cards, modal і публічні props картки не змінюємо.
+- Нових залежностей не додаємо.
+- Commit не робимо без окремого запиту.
+
+##### Step 0: NOTES.md
+
+Перед будь-якими змінами коду додати в `NOTES.md`, після Feature 4, розділ:
+
+```md
+## Feature 5
+
+### Prompt
+
+<!-- Original Feature 5 prompt, verbatim, unchanged. -->
+
+### Plan changes
+
+None
+
+### Plan
+
+<!-- Approved plan, verbatim, with every heading level increased by 3. -->
+```
+
+Точніше:
+
+- `## Feature 5`.
+- `### Prompt`.
+- `### Plan changes`.
+- `### Plan`.
+- `Prompt`: повний оригінальний промпт Feature 5 без змін. Не перекладати, не скорочувати, не виправляти опечатки.
+- `Plan changes`: `None`, якщо користувач не просив змінити план. Якщо просив, перелічити українською, що саме змінити, без додавання власних пунктів.
+- `Plan`: затверджений план без змін. Заголовки `#` → `####`, `##` → `#####`, `###` → `######`. Текст, порядок, списки й приклади не змінювати.
+
+Якщо користувач попросить поправити план перед затвердженням, спочатку оновити plan draft. `Plan changes` заповнюється після затвердження остаточної версії. У `Plan` потім вставляється саме затверджена версія.
+
+##### Step 1: Pokemon type catalog
+
+Додати в `src/api/pokemon.ts`, або окремий `src/api/pokemonTypes.ts`, без зміни shape `Pokemon`:
+
+```ts
+export type PokemonTypeCatalog = {
+  types: string[]
+  pokemonTypes: Map<number, Set<string>>
+}
+
+export async function fetchPokemonTypeCatalog(
+  signal?: AbortSignal,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<PokemonTypeCatalog>
+```
+
+Якщо створюємо окремий `pokemonTypes.ts`, використовувати наявний `fetchJson`, `getIdFromUrl`, `isRecord`, `asArray`, `REQUEST_TIMEOUT_MS`; не додавати другий HTTP timeout framework. Якщо `fetchJson`, `getIdFromUrl` або `asArray` не експортовані, зробити мінімальний export із `pokemon.ts`. Не змінювати поведінку наявних `fetchList`, `fetchPokemonList`, `fetchPokemonPage`, `fetchPokemonDetails`.
+
+Константи:
+
+```ts
+const TYPE_LIST_URL = 'https://pokeapi.co/api/v2/type'
+const TYPE_LIST_REQUEST_URL = `${TYPE_LIST_URL}?limit=100000`
+```
+
+Алгоритм:
+
+1. `fetchJson(TYPE_LIST_REQUEST_URL, signal, timeoutMs)`.
+2. Перевірити, що response — object, `results` — array. Malformed entries пропускати з `console.warn`, не валити весь каталог через один запис.
+3. Для кожного type resource з коректними `name: string` і `url: string` запустити `fetchJson(url, signal, timeoutMs)`.
+4. `Promise.all` для type details. Failure самого HTTP request або JSON parse йде в error state type filter; `signal.aborted` не логувати як помилку.
+5. `typeDetail.pokemon`:
+   - якщо не array, вважати порожнім;
+   - `entry.pokemon.url` має бути string;
+   - `id = getIdFromUrl(entry.pokemon.url)`;
+   - `id === null` пропустити;
+   - `pokemonName`, якщо заданий, має бути string, але для matching потрібен тільки `id`; malformed `pokemon.name` не блокує коректний `pokemon.url`;
+   - додати `typeName` до `pokemonTypes.get(id)`, створивши `Set`;
+   - `slot` ігнорувати.
+6. `types` містить type name тільки якщо знайдено щонайменше один коректний Pokémon ID. Placeholder types з `pokemon: []`, `stellar`, `unknown`, `shadow`, `malformed` не потрапляють у type tabs.
+7. `pokemonTypes` містить для кожного ID усі type names з усіх type details.
+8. Duplicate type/Pokémon pairs дедуплікувати через `Set`.
+9. Unknown type names не фільтрувати вручну. Екранне ім'я `translateTerm(TYPE_NAMES, type)`.
+10. Requests не робимо per Pokémon. Нових requests не робимо при зміні query/typeFilter.
+
+За потреби виділити pure parser:
+
+```ts
+export function buildPokemonTypeCatalog(...): PokemonTypeCatalog
+```
+
+Unit tests повинні перевірити не лише classes, а реальний parsing і filtering.
+
+##### Step 2: `usePokemonTypes`
+
+Новий `src/hooks/usePokemonTypes.ts`.
+
+State:
+
+```ts
+type LoadState =
+  | { status: 'loading'; data: null; error: null }
+  | { status: 'error'; data: null; error: Error }
+  | { status: 'success'; data: PokemonTypeCatalog; error: null }
+```
+
+Return `State & { retry: () => void }`.
+
+Поведінка:
+
+- завантажувати один раз при mount;
+- `AbortController`;
+- `retry` скидає idle/loading і запускає attempt +1;
+- `signal.aborted` не переводити state у error;
+- catch нормалізувати `Error`, `console.error('Failed to load Pokémon types:', error)`;
+- retry після error працює;
+- StrictMode double-run у dev не залишає false error.
+
+Type catalog завантажується паралельно з first Pokémon page. Він не блокує показ карток у `All`; type tabs окремо показують loading/error.
+
+##### Step 3: Type filtering in `App.tsx`
+
+Додати:
+
+```ts
+const [typeFilter, setTypeFilter] = useState<string | null>(null)
+```
+
+`null` означає «Усі». `typeFilter` зберігає API type name, не переклад.
+
+```ts
+const searching = query.trim() !== ''
+const usingFullList = searching || typeFilter !== null
+const all = usePokemonList(usingFullList)
+const typeCatalog = usePokemonTypes()
+```
+
+`changeQuery`:
+
+- `setQuery(value)`;
+- `setVisibleCount(PAGE_SIZE)`;
+- typeFilter не скидати;
+- query + typeFilter застосовуються разом.
+
+```ts
+function changeTypeFilter(type: string | null) {
+  setTypeFilter(type)
+  setVisibleCount(PAGE_SIZE)
+}
+```
+
+Фільтрація в `all.status === 'success'`:
+
+```ts
+const nameMatches = filterPokemonByName(all.data, query)
+const matches =
+  typeFilter === null
+    ? nameMatches
+    : nameMatches.filter((pokemon) =>
+        typeCatalog.status === 'success'
+          ? (typeCatalog.data.pokemonTypes.get(pokemon.id)?.has(typeFilter) ?? false)
+          : false,
+      )
+```
+
+`typeFilter` можна вибрати лише коли `typeCatalog.status === 'success'`. Якщо type catalog усе одно відсутній/помилка, а typeFilter non-null, результат — no match, а type area показує retry. Не падати й не мовчки ігнорувати typeFilter.
+
+Results:
+
+- `!usingFullList`: наявний paginated `pages`, infinite scroll, loading, retry, empty. No type filter + no query поведінка не змінюється.
+- `usingFullList && all.status === 'error'`: наявний retry. Для typeFilter-only можна змінити текст на `Не вдалося завантажити список для фільтрації.`. Оскільки користувач не задав текст, вибрати мінімальний варіант: залишити наявний `Не вдалося завантажити список для пошуку.`, якщо `searching`, інакше `Не вдалося завантажити список для фільтрації.`. Поведінка query-only error не змінюється.
+- `usingFullList && all.status !== 'success'`: `Loader`.
+- `matches.length === 0`:
+  - `searching`: `Покемонів за даним іменем не знайдено.`;
+  - `!searching && typeFilter !== null`: `Покемонів з вибраним типом не знайдено.`;
+  - інше: `Покемонів не знайдено.`.
+- `matches.slice(0, visibleCount)`.
+- `matches.length > visibleCount` → `LoadMoreTrigger`.
+- `LoadMoreTrigger key` має містити `visibleCount`; додати `query`, `typeFilter` і branch `filtered`, щоб при зміні фільтра observer remount-нувся. Reset `visibleCount` вже йде в `changeTypeFilter`.
+- `renderGrid(matches.slice(...))`; `renderGrid` змінити не треба.
+
+Fallback images:
+
+```ts
+const source = usingFullList
+  ? all.status === 'success' ? all.data : NO_POKEMON
+  : pages.items
+```
+
+Як і зараз, `getFallbackImageUrls(source)` будується з **нефільтрованого** source. Для typeFilter-only source = full list; query source = full list. Filtered `renderGrid` отримує matching list, але fallback map має знати попередні forms. Без цього fallback images можуть зламатися. No-type + no-query source = loaded pages.
+
+##### Step 4: `PokemonTypeTabs`
+
+Новий `src/components/PokemonTypeTabs.tsx`.
+
+Props:
+
+```ts
+type Props = {
+  types: readonly string[]
+  selectedType: string | null
+  onSelect: (type: string | null) => void
+}
+```
+
+Render:
+
+- `<nav aria-label="Фільтр за типом">`.
+- `<div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Типи покемонів">`.
+- Native `<button type="button">`.
+- First button `Усі`, `aria-pressed={selectedType === null}`, `onClick={() => onSelect(null)}`.
+- Для кожного `type`, native button:
+  - text `translateTerm(TYPE_NAMES, type)`;
+  - `aria-pressed={selectedType === type}`;
+  - `onClick={() => onSelect(type)}`;
+  - React `key={type}`.
+- Не потрібно робити неповний `role="tab"`; native buttons + `aria-pressed` дають filter buttons. Keyboard: Tab, Enter, Space. Visual style називається tabs.
+- `className` обчислюється `tabClass(type | 'all', selected)`.
+
+Стилі. Базовий `BASE_TAB`:
+
+```txt
+cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold shadow-sm
+ring-1 transition duration-200
+hover:shadow-md hover:ring-2
+focus-visible:outline-none focus-visible:ring-2
+motion-safe:hover:scale-105 motion-safe:focus-visible:scale-105
+```
+
+Inactive:
+
+```txt
+bg-white text-slate-800 ring-slate-200
+hover:... focus-visible:...
+dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700
+dark:hover:... dark:focus-visible:...
+```
+
+Active type:
+
+- reuse `TYPE_COLORS`, `OTHER_TYPE_COLOR` з `PokemonDetailsModal.tsx`; зробити їх exported. Не копіювати palette.
+- `TYPE_COLORS[type] ?? OTHER_TYPE_COLOR`.
+- `all` active `bg-red-500 text-white`.
+- `all` inactive type accent `hover:ring-red-400 focus-visible:ring-slate-500 dark:hover:ring-red-500 dark:focus-visible:ring-slate-500`, або type-specific accent.
+- `TYPE_TAB_ACCENTS`: explicit literal Tailwind classes для кожного з 18 type names + `all`, у `hover:`, `focus-visible:`, `dark:hover:`, `dark:focus-visible:`. Type accent застосовується і selected, і inactive.
+- fallback accent `hover:ring-red-400 focus-visible:ring-slate-500 dark:hover:ring-red-500 dark:focus-visible:ring-slate-500`.
+- Hover scale, hover shadow, hover ring, focus scale, focus ring, `transition duration-200`, все `motion-safe` для scale. Shadow/ring/color transitions можна лишити при reduced motion, анімація scale вимикається.
+- Active `TYPE_COLORS` solid type color + readable `text-white` або `text-slate-900`, літерально у map.
+- Inactive light/dark explicit.
+- `hover:ring-2`, `focus-visible:ring-2`, `hover:shadow-md`.
+- Focus ring не вимикати `outline` без replacement; ми замінюємо native outline на `focus-visible` ring.
+- `motion-safe:focus-visible:scale-105`.
+- `disabled` не використовувати.
+- Responsive `flex-wrap`; на вузьких екранах таби переносяться, горизонтальний scroll не обов'язковий.
+
+Insertion в `App.tsx`, тільки коли `pages.status === 'success' && pages.items.length > 0`, після `SearchInput`, перед `{results}`:
+
+```tsx
+{typeCatalog.status === 'loading' && <Loader />}
+{typeCatalog.status === 'error' && (
+  <RetryMessage text="Не вдалося завантажити типи покемонів." onRetry={typeCatalog.retry} />
+)}
+{typeCatalog.status === 'success' && (
+  <PokemonTypeTabs
+    types={typeCatalog.data.types}
+    selectedType={typeFilter}
+    onSelect={changeTypeFilter}
+  />
+)}
+```
+
+Spacing: `PokemonTypeTabs` root `mx-auto mb-8 max-w-6xl`; `SearchInput` вже `mb-8`. Можна прибрати дублювання `mb-8` з `SearchInput` лише у цій композиції? Не змінювати наявний SearchInput. Якщо потрібно, type tabs `mb-8`, між search і type tabs буде `mb-8`; accepted. No need.
+
+Tabs повинні бути **перед cards**. `results` internally renders cards after tabs. `Loading` in type area не заважає. `SearchInput` може бути перед tabs. 
+
+##### Step 5: Tests
+
+###### `src/api/pokemonTypes` tests
+
+1. Fetch type list with `limit=100000`.
+2. `fire`, `water`, `stellar`, `unknown`, `shadow`, malformed type resource.
+3. Fire Pokémon ID 4; Bulbasaur-like ID 1 in `grass` + `poison`; Charizard-like ID 6 in `fire` + `flying`.
+4. Multi-type ID appears in multiple type sets.
+5. Same type appears under both `slot: 1` and `slot: 2`; `Set` doesn't restrict matching by slot.
+6. Empty `pokemon` type not in `types`.
+7. Empty type not in `types`, but no fake type inserted.
+8. Malformed `pokemon`, `pokemon.pokemon`, `pokemon.pokemon.url`, ID-less URL skipped.
+9. Non-OK response throws; abort propagates; timeout uses existing `REQUEST_TIMEOUT_MS`.
+10. Preserve API type order for non-empty types.
+11. No `fetchPokemonDetails` calls per Pokémon.
+
+###### `PokemonTypeTabs.test.tsx`
+
+1. «Усі» + type labels; `fire` → `Вогняний`, `grass` → `Трав'яний`, `water`, `electric`, `poison`, etc.
+2. `selectedType` controls `aria-pressed`.
+3. Click type calls `onSelect('fire')`; click «Усі» calls `onSelect(null)`.
+4. Native keyboard buttons tested in browser; component test keyboard `fireEvent.keyDown` not necessary for native keyboard.
+5. Classes: `transition`, `duration-200`, `hover:shadow-md`, `hover:ring-2`, `focus-visible:ring-2`, `motion-safe:hover:scale-105`, `motion-safe:focus-visible:scale-105`, `dark:` light/dark classes, per-type accent.
+6. Unknown type doesn't render empty label; `translateTerm` fallback only for a type passed by caller, but `fetchPokemonTypeCatalog` doesn't create placeholders.
+
+###### `App.test.tsx`
+
+Extend `stubApi`. Existing fake currently returns Pokémon list response for every URL. It must route:
+
+- `${TYPE_LIST_URL}?limit=100000`;
+- type detail URLs `${TYPE_LIST_URL}/{name}`;
+- `API_URL`, `getPageUrl`, `getDetailsUrl`.
+
+Provide test type data. For type tests create small list:
+
+```ts
+[
+  { name: 'pikachu', id: 25 },
+  { name: 'charizard', id: 6 },
+  { name: 'bulbasaur', id: 1 },
+  { name: '...', id... }
+]
+```
+
+Type details:
+
+- `electric.pokemon` contains Pikachu;
+- `fire.pokemon` contains Charizard;
+- `flying.pokemon` contains Charizard;
+- `grass.pokemon` contains Bulbasaur;
+- `poison.pokemon` contains Bulbasaur;
+- `stellar`, `unknown`, `shadow`, placeholders empty.
+
+To test outside first page, create `pikachu` after 20 entries and `electric` maps it; no query + electric triggers full list. 
+
+Tests:
+
+1. Type tabs render before `renderGrid`. Compare DOM order: type filter `nav` `compareDocumentPosition`, or check first `listitem` appears after tablist/nav. 
+2. «Усі» first; type list exactly actual non-empty type names from independent test type data; no `stellar`/`unknown`/`shadow`.
+3. «Усі» initial; no type filter preserves existing 20 + infinite scroll.
+4. Click `Вогняний`; only Pokémon whose type set contains `fire`. If >20, first 20 matching, no non-matching.
+5. Multi-type `Charizard` in `fire` and `flying`; `Bulbasaur` in `grass` + `poison`. 
+6. Click «Усі» reset. 
+7. Select type + query name; intersection. 
+8. Select type + query no match; no match. 
+9. Type filter uses full list, not only first loaded page. 
+10. `visibleCount` reset when switching type. 
+11. Query + type + no match uses correct message. 
+12. Type catalog error + retry. 
+13. Type catalog loading. 
+14. Type tabs light/dark class in component; actual colors in browser. 
+15. Existing request-sequence tests updated: filter `requestedUrls` for `getPageUrl`/`API_URL`; type requests no longer invalidate `toEqual`. 
+16. Existing modal test fake must route type requests, otherwise logs. Its `fetchMock` can pass non-type URLs to `listMock`; type requests need return valid empty type list/details. Since app type catalog starts loading at mount. Options: create shared test type stub. 
+17. Existing `App` tests stub `fetch` pending; type requests pending; cards loading tests fine. But `pages.status` pending; type area not rendered. 
+18. Existing tests stub `fetch` rejects; type catalog error + pages error; query both `findByRole('alert')` could find multiple alerts. Need scope or match text. We must update tests. 
+19. Existing `screen.getAllByRole('listitem')` unaffected.
+20. Existing tests `queryByRole('status')` might see type `Loader`; on success type loading separate. Need wait type info perhaps. Update. 
+
+##### Regression
+
+When bug fix, add test that fails without change. Feature tests run against current code to confirm type test fails because no type tabs / no type map. Unit tests run on new API only; verify at least App type filter test fails on unmodified code. 
+
+##### Step 6: README
+
+Update README briefly:
+
+- type tabs `Усі` + all Pokémon types;
+- filter whole catalog, not only loaded cards;
+- query + type combine;
+- type data from PokeAPI `/api/v2/type` + per-type requests loaded once;
+- selected type resets infinite scroll `visibleCount`, not reset query.
+
+##### Verification
+
+###### Automated
+
+1. `npm run lint`
+2. `npx tsc -b`
+3. `npm test`
+4. `npm run build`
+
+All must pass. Do not weaken tests, disable lint, add type suppression, change test snapshot, or hardcode test-only types in production. If existing check fails on unmodified baseline, report it separately. If changed behavior invalidates existing test, update test and say so. 
+
+###### Browser check
+
+1. Start `npm run dev`.
+2. Load `http://localhost:5173/` in a new browser tab.
+3. Screenshots in light and dark; type tabs in `Усі`, `fire`, `water`, `grass`, `electric`, `poison`, `flying`, `fighting`, `dragon`, `dark`, `steel`, `fairy`, `ghost`, `rock`, `bug`, `ground`, `ice`, `normal`, `psychic`. More precisely, don't hardcode list; read rendered type tabs.
+4. Verify DOM order type tabs before first card. Verify first type tab is «Усі». Verify selected `aria-pressed`.
+5. Independently fetch PokeAPI type list + type details. Build expected set of type names with `pokemon.length > 0`. Compare rendered type buttons excluding «Усі». Verify no `stellar`, `unknown`, `shadow` when empty. Verify count and labels. Currently expected count is 18; verify names `fire`, `water`, `grass`, `electric`, `ice`, `fighting`, `poison`, `ground`, `flying`, `psychic`, `bug`, `rock`, `ghost`, `dragon`, `dark`, `steel`, `fairy`, `normal`. 
+6. `fire`: verify rendered cards are only Fire Pokémon. Every rendered Pokémon ID must be in independently fetched `fire.pokemon`. Verify no non-fire card remains. Check rendered subset if `matches > visibleCount`. 
+7. Scroll `LoadMoreTrigger` / repeat until `matches` exhausted; verify total rendered matching type and no extras; verify `matches.length`. If `matches` has 109 fire forms in current PokeAPI, rendered count can equal total after scrolling. 
+8. `flying`: verify `Charizard`, which is Fire + Flying, appears. `fire`: verify `Charizard`. `grass` + `poison`: verify `Bulbasaur`. 
+9. `water`, `grass`, `electric`, `poison`, `flying`, `dragon`, etc: repeat representative type tabs. Better test **every type** in browser or tests. Automated browser loop over all rendered type tabs; for each, verify every rendered Pokémon belongs to that type. Requirement says all type tabs. 
+10. `Усі`: reset; verify non-type-filtered first 20 / previously loaded pages and no type restriction. 
+11. Query + type:
+    - clear query, select `electric`, query `pikachu`; verify Pikachu + electric Pikachu forms only; no fire Pokémon. 
+    - select `fire`, query `pikachu`; verify no match if no Pikachu has Fire; then query `charizard`, verify Charizard. 
+    - `query='pikachu'`, `type=electric`, query matching + type intersection. 
+    - no match `zzzz` + `fire`; verify no match. 
+12. Hover light + dark:
+    - `hover` first inactive type tab; verify `boxShadow`, `transform: scale(1.05)`, ring/shadow changes; transition duration `0.2s`; compare base vs hover screenshot. 
+    - keyboard `Tab` to type tab; verify `document.activeElement`; `:focus-visible`; verify ring + scale + shadow. Check selected + inactive. 
+13. `Enter` + Space keyboard activation; selected type filters. 
+14. `ThemeToggle` light/dark. Verify `<html class=dark>`, computed `background-color`, `color`, ring/shadow colors, `boxShadow`, active `background-color`; screenshot both. Reload saved theme only if needed; Feature 3 already tests. 
+15. Console: read all console messages. List errors; distinguish `[vite] connecting...` / `[vite] connected.`. Check failed network responses, especially PokeAPI type requests. Report no errors or exact errors. 
+16. Network:
+    - initial type request `/api/v2/type?limit=100000` 200;
+    - per-type requests for returned type URLs 200;
+    - placeholder type requests are not created in optimized implementation only after type list. But this plan says `Promise.all` for type list results including `stellar`, `unknown`, `shadow` unless filtered before fetching. We can verify per-type requests returned 200; placeholder type details requested but produce no tab. We cannot verify no placeholder requests. Keep honest. 
+- full Pokémon list `API_URL` only after typeFilter non-null or query; verify when type selected. 
+17. What checked vs saw vs not checked report:
+    - actual screenshots inspected, rendered type list, type filtering all types, query+type, multi-type, hover/focus keyboard, light/dark, console errors/network, unit + lint + build.
+    - Not checked unless actually done: real API failure/retry, slow network, malformed API, reduced motion, screen reader, browsers other than current, mobile screenshot, exact claims if not run. 
+18. Stop dev server.
+
+**Current status in plan mode**: no app browser check performed; no NOTES or code changed. Only read-only PokeAPI type resource/detail checks were performed.
+
+##### Decisions
+
+1. Type list is derived dynamically, not hardcoded; currently 18 actual type tabs after placeholders are removed.
+2. Full list type filtering uses PokeAPI type details; no per-Pokémon type requests.
+3. Selected type stores API name; `Усі` = `null`.
+4. Display type names reuse `TYPE_NAMES`.
+5. Query + type intersection.
+6. TypeFilter doesn't reset query.
+7. TypeFilter resets `visibleCount`.
+8. Multi-type Pokémon appears in every matching type.
+9. Infinite scroll pagination applies to filtered matches; no extra per-page Pokémon API requests in type-only/full-list mode because `fetchPokemonList` has full list.
+10. No match type-only message `Покемонів з вибраним типом не знайдено.`; query no match retains `Покемонів за даним іменем не знайдено.`.
+11. Tabs are filter buttons `aria-pressed`, not incomplete `role="tab"`. 
+12. Light/dark classes explicitly present; no new theme storage.
+13. Reduced motion keeps non-scale transitions but removes scale via `motion-safe`.
+14. No commit.
+
+### Code review
+
+**Перший запуск `/code-review` (`code-review-balanced`):** runtime-дефектів Feature 5 не знайдено; знайдено 3 зауваження.
+
+1. `NOTES.md:700-704` — у `Prompt` було вставлено `<policy>` **Budgets** і `## Budgets`, яких немає в оригінальному Feature 5; очікувалося, що після промпта йде `### Plan changes`. Рішення: прибрати доданий policy-блок і залишити в `Prompt` лише оригінальний промпт Feature 5. `Prompt`, `Plan changes`, `Plan` не змінювалися цим запитом.
+2. `NOTES.md:1086` — заголовок `Regression` мав рівень `####`, очікувався рівень `#####`, тобто `## Regression` зсунутий на три рівні. Рішення: змінити `#### Regression` на `##### Regression`.
+3. `src/components/PokemonTypeTabs.tsx`, `src/components/PokemonDetailsModal.tsx`, `src/data/typeColors.ts` — palette з `TYPE_COLORS` / `OTHER_TYPE_COLOR` не експортується з `PokemonDetailsModal`, а лежить у спільному `src/data/typeColors.ts`; затверджений план передбачав reuse/export з `PokemonDetailsModal`. Palette не скопійована; runtime-стилі правильні. Рішення: не змінювати; спільний файл потрібен, щоб не дублювати palette і задовольнити lint `react(only-export-components)`. Це відмінність у розташуванні source, не runtime-дефект.
+
+**Другий запуск `/code-review` (`code-review`):** no concrete runtime findings; знайдено 1 test-quality finding + accidental temp artifact.
+
+1. `src/App.test.tsx:378-380`, `src/components/PokemonTypeTabs.tsx`, `src/data/ukrainianTerms.ts` — перевірки `not.toContain('stellar')`, `not.toContain('unknown')`, `not.toContain('shadow')` не ловлять зайві таби `Stellar`, `Unknown`, `Shadow`: `PokemonTypeTabs` показує `translateTerm(TYPE_NAMES, type)`, а fallback для невідомого type name формує `formatApiName`. Поточно такі таби не rendered, але test недостатньо сильний. Рішення: змінити check на точну рівність `['Усі', TYPE_NAMES.fire]`; test input уже містить порожні `stellar`, `unknown`, `shadow`.
+2. `temp_notes_diff.txt` — accidental untracked file було створено під час read-only diff inspection review. Рішення: видалити тимчасовий файл. Feature 5 source не змінювався.
+
+Review перевірив усі 13 Feature 5 files, filtering, query + type, ordering, placeholders, malformed data, retry/errors, `visibleCount`, infinite scroll, image fallbacks, modal, theme, hover/focus, `motion-safe`, NOTES structure, README.  
+Повний `git diff --check` бачить trailing whitespace у verbatim `Feature 5 → Plan`; source + README checks проходять.  
+Review не змінював файли; після його знахідок окремо повторено `npm run lint`, `npx tsc -b`, `npm test`, `npm run build`, усі passed.  
+Review сам не перезапускав shell; ці checks виконано окремо.  
+Screenshots не можна image-inspect; browser checks частково базуються на computed CSS + accessibility tree.  
+Subagent `code-review-fast` не запущено через depth limit; `code-review-balanced` / `code-review-strong` не запускалися.
+
+### After review
+
+None
+
+### Browser check
+
+- Відкрив `http://localhost:5173/` на помилково запущеному сервері — побачив `404`, якщо Vite отримав лишній root-аргумент; зупинив власний процес.
+- Відкрив `http://localhost:5173/` перед перезапуском — побачив `ERR_CONNECTION_REFUSED`.
+- Перезапустив Vite коректно через `npx vite --host 127.0.0.1 --port 5174` — `npx vite` прийняв `--host`, `--port`.
+- Відкрив `http://localhost:5174/` у новій вкладці — побачив `Каталог покемонів`, пошук, «Усі», 18 type tabs, theme toggle, перші 20 карток.
+- Перевірив DOM order — type tabs знаходяться перед `listitem`; перший type tab — «Усі», `pressed=true`; перший type tab після «Усі» — «Нормальний».
+- Отримав `snapshot` accessibility tree — побачив type buttons, rendered cards, `aria-pressed`, search field, theme button.
+- Незалежно запитав `GET /api/v2/type?limit=100000`, `GET /api/v2/pokemon?limit=100000`, per-type type details — type list `200`, full Pokémon list `200`, per-type details `200`.
+- Порівняв rendered type list із type resources, у яких `pokemon.length > 0` — знайдено 21 type resource, 18 непорожніх; rendered `18 + Усі`.
+- Порівняв rendered Ukrainian type names із `TYPE_NAMES` + API type name — відповідність для всіх 18 типів.
+- Перевірив, що `stellar`, `unknown`, `shadow` не rendered; незалежно побачив `pokemon: []`; не rendered `stellar`, `unknown`, `shadow`.
+- Клікнув type tab **«Нормальний»** (`normal`) — rendered `20`, `totalMatching=160`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Бойовий»** (`fighting`) — rendered `20`, `totalMatching=109`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Літаючий»** (`flying`) — rendered `20`, `totalMatching=154`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Отруйний»** (`poison`) — rendered `20`, `totalMatching=106`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Земляний»** (`ground`) — rendered `20`, `totalMatching=96`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Кам'яний»** (`rock`) — rendered `20`, `totalMatching=104`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Комаха»** (`bug`) — rendered `20`, `totalMatching=106`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Привид»** (`ghost`) — rendered `20`, `totalMatching=96`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Сталевий»** (`steel`) — rendered `20`, `totalMatching=99`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Вогняний»** (`fire`) — rendered `20`, `totalMatching=109`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Водяний»** (`water`) — rendered `20`, `totalMatching=192`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Трав'яний»** (`grass`) — rendered `20`, `totalMatching=156`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Електричний»** (`electric`) — rendered `20`, `totalMatching=114`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Психічний»** (`psychic`) — rendered `20`, `totalMatching=142`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Крижаний»** (`ice`) — rendered `20`, `totalMatching=69`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Дракон»** (`dragon`) — rendered `20`, `totalMatching=117`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Темний»** (`dark`) — rendered `20`, `totalMatching=99`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Фея»** (`fairy`) — rendered `20`, `totalMatching=88`, `noNonMatchingRendered=true`, `onlyMatchingRendered=true`, `unmappedRenderedNames=0`.
+- Клікнув type tab **«Вогняний»** (`fire`), потім trigger infinite scroll / `window.scrollTo` до кінця — rendered `20` спочатку, після прокрутки `109`, `renderedCount=109`, `expectedTotalFromPokeAPI=109`, `triggerRemaining=false`, no non-matching rendered cards.
+- Клікнув type tab **«Вогняний»** (`fire`), потім **«Літаючий»** (`flying`) — `Charizard`, який є Fire + Flying, rendered у `fire`, `flying`.
+- Клікнув type tab **«Трав'яний»** (`grass`), потім **«Отруйний»** (`poison`) — `Bulbasaur`, який є Grass + Poison, rendered у `grass`, `poison`.
+- Клікнув type tab **«Електричний»** (`electric`) — `Pikachu` rendered.
+- Клікнув type tab **«Електричний»** (`electric`), ввів `PIKA` — rendered `Pikachu`, `Pikachu-rock-star`, `Pikachu-belle`, `Pikachu-pop-star`, `Pikachu-phd`, `Pikachu-libre`, `Pikachu-cosplay`, `Pikachu-original-cap`, `Pikachu-hoenn-cap`, `Pikachu-sinnoh-cap`, `Pikachu-unova-cap`, `Pikachu-kalos-cap`, `Pikachu-alola-cap`, `Pikachu-partner-cap`, `Pikachu-starter`, `Pikachu-world-cap`, `Pikachu-gmax`; non-electric Pokémon не rendered.
+- Клікнув type tab **«Вогняний»** (`fire`) із query `PIKA`, яке лишилося в полі — rendered no match `Покемонів за даним іменем не знайдено.`.
+- Замінив query `PIKA` на `charizard` на type tab **«Вогняний»** (`fire`) — rendered `Charizard`, `Charizard-mega-x`, `Charizard-mega-y`, `Charizard-gmax`.
+- Замінив query `charizard` на `zzzz` на type tab **«Вогняний»** (`fire`) — rendered `Покемонів за даним іменем не знайдено.`, rendered cards `[]`.
+- Клікнув **«Усі»** — typeFilter reset; rendered `20` без type restriction.
+- Очистив query через browser input event — query reset; окремо перевірено query reset + type reset.
+- Hover light inactive **«Вогняний»**: baseline `boxShadow`, `transform`, `scale`, `transitionDuration`, background/color, `focusVisible=false`, `pressed=false`; hover `scale=1.05`, `hovered=true`, orange ring + shadow, `boxShadow`, `transitionDuration=0.2s`, background/color unchanged.
+- Keyboard `Tab`, `document.activeElement` light inactive **«Вогняний»**: `document.activeElement='Вогняний'`, `focusVisible=true`, `hovered=false`, `scale=1.05`, `boxShadow`, orange ring + shadow + shadow-sm, `transitionDuration=0.2s`, `pressed=false`.
+- Click **«Увімкнути темну тему»**: `<html class=dark>`, `colorScheme=dark`, `localStorage.theme=dark`.
+- Hover dark inactive **«Вогняний»**: baseline `boxShadow`, `scale`, `transitionDuration`, background/color; hover `scale=1.05`, `hovered=true`, `boxShadow`, dark orange ring + shadow, `transitionDuration=0.2s`, `pressed=false`.
+- Keyboard `Tab`, `document.activeElement` dark inactive **«Вогняний»**: `document.activeElement='Вогняний'`, `focusVisible=true`, `hovered=false`, `scale=1.05`, `boxShadow`, dark orange `oklab(0.75 0.102507 0.151596)`, `transitionDuration=0.2s`, `pressed=false`.
+- Verified `motion-safe:hover:scale-105`, `motion-safe:focus-visible:scale-105`, `focus-visible:ring-2`, per-type `hover` / `focus-visible`, `dark:` classes in generated CSS; `reducedMotion=false` in current browser, no browser check with `prefers-reduced-motion=reduce`.
+- Screenshot light base + light hover + light focus + dark base + dark hover + dark focus + earlier light/dark screenshots created; **screenshot content cannot be image-inspected**, error `Cannot read "screenshot.jpeg" (this model does not support image input).`
+- Read console `level=error` — no console errors; read all console messages — only `Download the React DevTools...`; no Vite errors; no `[vite] connecting...` / `[vite] connected.` errors; Vite info was printed.
+- Network `ERR_ABORTED` one `/api/v2/type?limit=100000` request canceled in React StrictMode; matching `/api/v2/type?limit=100000` returns `200`; no `4xx` / `5xx` in checked app requests.
+- Stop dev server on `http://localhost:5174/`; process tree killed; port `5174` freed.
+- Start `npm run dev`; `npx vite` server had been killed; final `npm run dev` opens `http://localhost:5173/`.
+- Open `http://localhost:5173/`; verified type nav loads; close tab; kill process tree; port `5173` freed.
+- Не перевірено keyboard activation `Enter`, `Space`.
+- Не перевірено selected type computed `background-color`, `color`, `boxShadow`; inactive type hover/focus checked, selected type `aria-pressed` checked, selected color checked in unit test.
+- Не перевірено `prefers-reduced-motion=reduce`; `motion-safe` classes checked in generated CSS.
+- Не перевірено screenshot pixels; screenshots created but cannot be image-inspected.
+- Не перевірено reload after changing type; reload persistence for theme was not checked in Feature 5.
+- Не перевірено real API failure/retry, slow network, malformed live API; error/retry and malformed-data checks are in tests.
+- Не перевірено screen reader, contrast measurement, other browsers, mobile rendering.

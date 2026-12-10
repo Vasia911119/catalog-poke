@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { API_URL, getDetailsUrl, getImageUrl, getPageUrl } from './api/pokemon'
+import { TYPE_LIST_REQUEST_URL, TYPE_LIST_URL } from './api/pokemonTypes'
+import { TYPE_NAMES } from './data/ukrainianTerms'
 
 const makeNames = (count: number) => Array.from({ length: count }, (_, i) => `pokemon-${i + 1}`)
 const NAMES = makeNames(20)
@@ -16,17 +18,42 @@ type ApiOptions = {
   failPagesOnce?: number[]
   /** The full-list request fails with status 500 this many times before it works. */
   failFullTimes?: number
+  /** Pokémon type name → IDs of Pokémon attached to that type. */
+  typePokemon?: Record<string, number[]>
 }
 
 /**
  * A fake PokeAPI list endpoint: answers `limit` and `offset` like the real one, with `next`.
  * IDs are the 1-based position in `entries`, unless an entry gives its own.
  */
-function stubApi(entries: Entry[], { failPagesOnce = [], failFullTimes = 0 }: ApiOptions = {}) {
+function stubApi(entries: Entry[], { failPagesOnce = [], failFullTimes = 0, typePokemon = {} }: ApiOptions = {}) {
   const all = entries.map((e, i) => (typeof e === 'string' ? { name: e, id: i + 1 } : e))
   const failing = new Set(failPagesOnce)
   let fullFailures = 0
   const fetchMock = vi.fn((input: string) => {
+    if (input === TYPE_LIST_REQUEST_URL) {
+      return Promise.resolve(
+        Response.json({
+          results: Object.keys(typePokemon).map((name) => ({ name, url: `${TYPE_LIST_URL}/${name}` })),
+        }),
+      )
+    }
+    if (input.startsWith(`${TYPE_LIST_URL}/`)) {
+      const typeName = input.slice(TYPE_LIST_URL.length + 1).replace(/\/$/, '').split('/')[0]
+      const ids = typePokemon[typeName] ?? []
+      return Promise.resolve(
+        Response.json({
+          pokemon: ids.map((id) => ({
+            slot: 1,
+            pokemon: {
+              name: all.find((pokemon) => pokemon.id === id)?.name ?? `pokemon-${id}`,
+              url: `https://pokeapi.co/api/v2/pokemon/${id}/`,
+            },
+          })),
+        }),
+      )
+    }
+
     const url = new URL(input)
     const limit = Number(url.searchParams.get('limit'))
     const offset = Number(url.searchParams.get('offset') ?? 0)
@@ -49,7 +76,12 @@ function stubApi(entries: Entry[], { failPagesOnce = [], failFullTimes = 0 }: Ap
   return fetchMock
 }
 
-const requestedUrls = (fetchMock: ReturnType<typeof stubApi>) => fetchMock.mock.calls.map(([url]) => url)
+function isTypeRequest(url: string): boolean {
+  return url === TYPE_LIST_REQUEST_URL || url.startsWith(`${TYPE_LIST_URL}/`)
+}
+
+const requestedUrls = (fetchMock: ReturnType<typeof stubApi>) =>
+  fetchMock.mock.calls.map(([url]) => url).filter((url) => !isTypeRequest(url))
 
 // jsdom has no IntersectionObserver. This fake lets a test say "the trigger is on screen".
 class FakeIntersectionObserver {
@@ -92,6 +124,15 @@ async function scrollToBottom() {
 /** Waits until the page shows exactly `count` cards. */
 async function expectCards(count: number) {
   await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(count))
+}
+
+/** English names from rendered cards, in DOM order. */
+function renderedPokemonNames(): string[] {
+  return screen.queryAllByRole('listitem').map((item) => item.querySelector('p')?.textContent ?? '')
+}
+
+async function expectRenderedNames(names: string[]) {
+  await waitFor(() => expect(renderedPokemonNames()).toEqual(names))
 }
 
 function search(value: string) {
@@ -305,6 +346,148 @@ describe('App', () => {
 
       expect(await screen.findByRole('heading', { name: 'Пікачу' })).toBeInTheDocument()
       expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('type filters', () => {
+    const TYPE_POKEMON = {
+      fire: [6],
+      flying: [6],
+      grass: [1],
+      poison: [1],
+      electric: [25],
+      water: [7],
+    }
+
+    async function renderWithTypes(entries: Entry[], typePokemon: Record<string, number[]> = TYPE_POKEMON) {
+      const fetchMock = stubApi(entries, { typePokemon })
+      render(<App />)
+      await screen.findByRole('navigation', { name: 'Фільтр за типом' })
+      await screen.findAllByRole('listitem')
+      return fetchMock
+    }
+
+    it('renders «Усі» and every non-empty type before the cards, without placeholder types', async () => {
+      await renderWithTypes([{ name: 'charizard', id: 6 }], { fire: [6], stellar: [], unknown: [], shadow: [] })
+      const nav = screen.getByRole('navigation', { name: 'Фільтр за типом' })
+      const firstCard = screen.getAllByRole('listitem')[0]
+      const buttons = within(nav).getAllByRole('button')
+
+      expect(buttons.map((button) => button.textContent)).toEqual(['Усі', TYPE_NAMES.fire])
+      expect(nav.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    })
+
+    it('shows only Pokémon attached to the selected type; multi-type Pokémon appears in each match', async () => {
+      await renderWithTypes([
+        { name: 'charizard', id: 6 },
+        { name: 'bulbasaur', id: 1 },
+        { name: 'pikachu', id: 25 },
+        { name: 'squirtle', id: 7 },
+      ])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.fire }))
+      await expectRenderedNames(['Charizard'])
+      expect(screen.queryByText('Bulbasaur')).not.toBeInTheDocument()
+      expect(screen.queryByText('Pikachu')).not.toBeInTheDocument()
+      expect(screen.queryByText('Squirtle')).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.flying }))
+      await expectRenderedNames(['Charizard'])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.grass }))
+      await expectRenderedNames(['Bulbasaur'])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.poison }))
+      await expectRenderedNames(['Bulbasaur'])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.electric }))
+      await expectRenderedNames(['Pikachu'])
+    })
+
+    it('resets to all Pokémon when «Усі» is selected', async () => {
+      await renderWithTypes([
+        { name: 'charizard', id: 6 },
+        { name: 'bulbasaur', id: 1 },
+        { name: 'pikachu', id: 25 },
+      ])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.fire }))
+      await expectRenderedNames(['Charizard'])
+      fireEvent.click(screen.getByRole('button', { name: 'Усі' }))
+
+      await expectRenderedNames(['Charizard', 'Bulbasaur', 'Pikachu'])
+    })
+
+    it('combines a type filter with name search instead of widening results', async () => {
+      await renderWithTypes([
+        { name: 'charizard', id: 6 },
+        { name: 'bulbasaur', id: 1 },
+        { name: 'pikachu', id: 25 },
+      ])
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.fire }))
+      await expectRenderedNames(['Charizard'])
+      search('pikachu')
+      await screen.findByText('Покемонів за даним іменем не знайдено.')
+      expect(renderedPokemonNames()).toEqual([])
+
+      search('charizard')
+      await expectRenderedNames(['Charizard'])
+      expect(screen.queryByText('Bulbasaur')).not.toBeInTheDocument()
+    })
+
+    it('filters the whole Pokémon list, not only the first loaded page', async () => {
+      await renderWithTypes([...makeNames(24), 'pikachu'], { electric: [25] })
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.electric }))
+      await expectRenderedNames(['Pikachu'])
+    })
+
+    it('shows a no-match message when name and type filters have no shared Pokémon', async () => {
+      await renderWithTypes([{ name: 'charizard', id: 6 }], { fire: [6] })
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.fire }))
+      await expectRenderedNames(['Charizard'])
+
+      search('zzzz')
+      await screen.findByText('Покемонів за даним іменем не знайдено.')
+    })
+
+    it('shows a type catalog error and retries it', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const listMock = stubApi(NAMES)
+      let failed = true
+      const fetchMock = vi.fn((input: string) => {
+        if (input === TYPE_LIST_REQUEST_URL) {
+          return Promise.resolve(
+            failed ? new Response('Server error', { status: 500 }) : Response.json({ results: [] }),
+          )
+        }
+        return listMock(input)
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<App />)
+
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent('Не вдалося завантажити типи покемонів.')
+      failed = false
+      fireEvent.click(within(alert).getByRole('button', { name: 'Спробувати ще' }))
+
+      expect(await screen.findByRole('navigation', { name: 'Фільтр за типом' })).toBeInTheDocument()
+      expect(screen.queryByText('Не вдалося завантажити типи покемонів.')).not.toBeInTheDocument()
+    })
+
+    it('resets infinite-scroll results to the first page when the type changes', async () => {
+      const fireIds = Array.from({ length: 30 }, (_, i) => i + 1)
+      const waterIds = Array.from({ length: 25 }, (_, i) => i + 21)
+      await renderWithTypes(makeNames(45), { fire: fireIds, water: waterIds })
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.fire }))
+      await expectCards(20)
+      await scrollToBottom()
+      await expectCards(30)
+
+      fireEvent.click(screen.getByRole('button', { name: TYPE_NAMES.water }))
+      await expectCards(20)
     })
   })
 

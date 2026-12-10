@@ -96,7 +96,7 @@ async function fetchList(url: string, signal: AbortSignal | undefined, timeoutMs
 }
 
 /** GET `url` and parse JSON, with a timeout. Throws when the response is not ok. */
-async function fetchJson(url: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<unknown> {
+export async function fetchJson(url: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<unknown> {
   // One controller aborted by both the timeout and the caller's signal.
   // AbortSignal.any is not used: it is missing in some browsers that Vite's default build target supports.
   const controller = new AbortController()

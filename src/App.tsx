@@ -5,12 +5,14 @@ import { LoadMoreTrigger } from './components/LoadMoreTrigger'
 import { Loader } from './components/Loader'
 import { PokemonCard } from './components/PokemonCard'
 import { PokemonDetailsModal } from './components/PokemonDetailsModal'
+import { PokemonTypeTabs } from './components/PokemonTypeTabs'
 import { RetryMessage } from './components/RetryMessage'
 import { ScrollToTopButton } from './components/ScrollToTopButton'
 import { SearchInput } from './components/SearchInput'
 import { ThemeToggle } from './components/ThemeToggle'
 import { usePokemonList } from './hooks/usePokemonList'
 import { usePokemonPages } from './hooks/usePokemonPages'
+import { usePokemonTypes } from './hooks/usePokemonTypes'
 
 const NO_POKEMON: Pokemon[] = []
 
@@ -20,20 +22,27 @@ function App() {
   const pages = usePokemonPages()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [query, setQuery] = useState('')
+  const [typeFilter, setTypeFilter] = useState<string | null>(null)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
   const [selected, setSelected] = useState<Selected | null>(null)
   const searching = query.trim() !== ''
-  // The full list is loaded only when the user starts to search.
-  const all = usePokemonList(searching)
+  const usingFullList = searching || typeFilter !== null
+  // The full list is loaded for search or type filtering.
+  const all = usePokemonList(usingFullList)
+  const typeCatalog = usePokemonTypes()
 
   const changeQuery = (value: string) => {
     setQuery(value)
     setVisibleCount(PAGE_SIZE)
   }
+  const changeTypeFilter = (type: string | null) => {
+    setTypeFilter(type)
+    setVisibleCount(PAGE_SIZE)
+  }
   const showMoreResults = useCallback(() => setVisibleCount((count) => count + PAGE_SIZE), [])
 
   // Fallback images come from the list the cards are taken from: earlier entries with the same base name.
-  const source = searching ? (all.status === 'success' ? all.data : NO_POKEMON) : pages.items
+  const source = usingFullList ? (all.status === 'success' ? all.data : NO_POKEMON) : pages.items
   const fallbacks = useMemo(() => getFallbackImageUrls(source), [source])
 
   const renderGrid = (list: Pokemon[]) => (
@@ -50,7 +59,7 @@ function App() {
   )
 
   let results: ReactNode
-  if (!searching) {
+  if (!usingFullList) {
     results = (
       <>
         {renderGrid(pages.items)}
@@ -64,22 +73,44 @@ function App() {
       </>
     )
   } else if (all.status === 'error') {
-    results = <RetryMessage text="Не вдалося завантажити список для пошуку." onRetry={all.retry} />
+    results = (
+      <RetryMessage
+        text={searching ? 'Не вдалося завантажити список для пошуку.' : 'Не вдалося завантажити список для фільтрації.'}
+        onRetry={all.retry}
+      />
+    )
   } else if (all.status !== 'success') {
     results = <Loader />
   } else {
-    const matches = filterPokemonByName(all.data, query)
-    results =
-      matches.length === 0 ? (
-        <p className="text-center text-slate-600 dark:text-slate-400">Покемонів за даним іменем не знайдено.</p>
-      ) : (
+    const nameMatches = filterPokemonByName(all.data, query)
+    const matches =
+      typeFilter === null
+        ? nameMatches
+        : nameMatches.filter((pokemon) =>
+            typeCatalog.status === 'success'
+              ? (typeCatalog.data.pokemonTypes.get(pokemon.id)?.has(typeFilter) ?? false)
+              : false,
+          )
+    if (matches.length === 0) {
+      const emptyMessage = searching
+        ? 'Покемонів за даним іменем не знайдено.'
+        : typeFilter !== null
+          ? 'Покемонів з вибраним типом не знайдено.'
+          : 'Покемонів не знайдено.'
+      results = <p className="text-center text-slate-600 dark:text-slate-400">{emptyMessage}</p>
+    } else {
+      results = (
         <>
           {renderGrid(matches.slice(0, visibleCount))}
           {matches.length > visibleCount && (
-            <LoadMoreTrigger key={`search-${visibleCount}`} onVisible={showMoreResults} />
+            <LoadMoreTrigger
+              key={`filtered-${query}-${typeFilter ?? 'all'}-${visibleCount}`}
+              onVisible={showMoreResults}
+            />
           )}
         </>
       )
+    }
   }
 
   return (
@@ -109,6 +140,17 @@ function App() {
       {pages.status === 'success' && pages.items.length > 0 && (
         <>
           <SearchInput value={query} onChange={changeQuery} />
+          {typeCatalog.status === 'loading' && <Loader />}
+          {typeCatalog.status === 'error' && (
+            <RetryMessage text="Не вдалося завантажити типи покемонів." onRetry={typeCatalog.retry} />
+          )}
+          {typeCatalog.status === 'success' && (
+            <PokemonTypeTabs
+              types={typeCatalog.data.types}
+              selectedType={typeFilter}
+              onSelect={changeTypeFilter}
+            />
+          )}
           {results}
         </>
       )}
