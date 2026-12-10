@@ -60,7 +60,7 @@ export function ScrollToTopButton({ focusTargetRef }: Props) {
         // preventScroll: focus must not cut the smooth scroll short.
         focusTargetRef?.current?.focus({ preventScroll: true })
       }}
-      className="group fixed right-6 bottom-6 z-10 h-14 w-14 cursor-pointer rounded-full opacity-70 shadow-lg transition-[opacity,box-shadow] outline-none hover:opacity-100 hover:shadow-xl focus-visible:ring-4 focus-visible:ring-slate-400"
+      className="group fixed right-6 bottom-6 z-10 h-14 w-14 cursor-pointer rounded-full opacity-70 shadow-lg transition-[opacity,box-shadow] outline-none hover:opacity-100 hover:shadow-xl focus-visible:ring-4 focus-visible:ring-slate-400 dark:focus-visible:ring-slate-500"
     >
       {/* Spins on hover; spins the other way (counterclockwise) while the page scrolls up. */}
       <svg
@@ -71,12 +71,13 @@ export function ScrollToTopButton({ focusTargetRef }: Props) {
           scrollingUp ? 'motion-safe:animate-spin motion-safe:[animation-direction:reverse]' : ''
         }`}
       >
-        <path d="M2 50a48 48 0 0 1 96 0z" fill="#ef4444" />
-        <path d="M2 50a48 48 0 0 0 96 0z" fill="#ffffff" />
-        <circle cx="50" cy="50" r="47" fill="none" stroke="#1e293b" strokeWidth="6" />
-        <rect x="2" y="46" width="96" height="8" fill="#1e293b" />
-        <circle cx="50" cy="50" r="15" fill="#ffffff" stroke="#1e293b" strokeWidth="6" />
-        <circle cx="50" cy="50" r="6" fill="#ffffff" stroke="#1e293b" strokeWidth="3" />
+        {/* Colors are classes, not attributes, so the dark theme can make the ball darker. */}
+        <path d="M2 50a48 48 0 0 1 96 0z" className="fill-red-500 dark:fill-red-700" />
+        <path d="M2 50a48 48 0 0 0 96 0z" className="fill-white dark:fill-slate-400" />
+        <circle cx="50" cy="50" r="47" fill="none" strokeWidth="6" className="stroke-slate-800 dark:stroke-slate-950" />
+        <rect x="2" y="46" width="96" height="8" className="fill-slate-800 dark:fill-slate-950" />
+        <circle cx="50" cy="50" r="15" strokeWidth="6" className="fill-white stroke-slate-800 dark:fill-slate-400 dark:stroke-slate-950" />
+        <circle cx="50" cy="50" r="6" strokeWidth="3" className="fill-white stroke-slate-800 dark:fill-slate-400 dark:stroke-slate-950" />
       </svg>
     </button>
   )

@@ -22,9 +22,9 @@ export function PokemonCard({ pokemon, fallbackImageUrls = [] }: Props) {
   const imageUrl = imageUrls[imageIndex]
 
   return (
-    <li className="flex flex-col items-center rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 transition hover:shadow-md">
+    <li className="flex flex-col items-center rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 transition hover:shadow-md dark:bg-slate-800 dark:ring-slate-700">
       {imageUrl === undefined ? (
-        <div className="flex h-40 w-40 items-center justify-center rounded-lg bg-slate-100 text-center text-sm text-slate-500">
+        <div className="flex h-40 w-40 items-center justify-center rounded-lg bg-slate-100 text-center text-sm text-slate-500 dark:bg-slate-700 dark:text-slate-400">
           Зображення недоступне
         </div>
       ) : (
@@ -38,8 +38,8 @@ export function PokemonCard({ pokemon, fallbackImageUrls = [] }: Props) {
           className="h-40 w-40 object-contain"
         />
       )}
-      <h2 className="mt-3 text-center text-lg font-semibold text-slate-800">{pokemon.ukName}</h2>
-      <p className="text-center text-sm text-slate-500">{englishName}</p>
+      <h2 className="mt-3 text-center text-lg font-semibold text-slate-800 dark:text-slate-100">{pokemon.ukName}</h2>
+      <p className="text-center text-sm text-slate-500 dark:text-slate-400">{englishName}</p>
     </li>
   )
 }

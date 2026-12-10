@@ -369,3 +369,147 @@ Update `README.md` lines 3 and 9: one request loads the full list, the page show
 - Поставив фокус на кнопку через JavaScript, натиснув Enter: прокрутка 0, кнопка зникла, фокус на заголовку «Каталог покемонів».
 - Натиснув Tab: фокус у полі пошуку.
 - Прочитав консоль: помилок немає.
+
+## Feature 3
+
+### Prompt
+
+Додай перемикач світлої і темної теми.
+Вибрана тема зберігається після перезавантаження сторінки.
+Готово, коли є перемикач теми зверху в правій частині, після перезавантаження сторінки обрана тема залишається, при перемиканні на темну  тему кольори всіх елементів змінюються на темні.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 3» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Plan: Light / dark theme switcher
+
+##### Context
+
+The catalog has only a light look: Tailwind v4 classes (`bg-slate-100`, `bg-white`, `text-slate-900`, …) in `App.tsx` and the components. The user wants a theme switcher at the top right. The chosen theme must stay after a page reload. In the dark theme all elements must change to dark colors.
+
+Answers from the user:
+- First visit (no saved choice): theme from the system (`prefers-color-scheme`). After the user clicks, the saved choice wins.
+- Switcher: round button with a sun or moon icon.
+- Position: in the title row, at the right; it scrolls with the page (not fixed).
+- The poké ball button «Прокрутити вгору»: darker colors in the dark theme.
+
+##### Step 0: NOTES.md
+
+Before any code, add the section `## Feature 3` to `NOTES.md` (after Feature 2) with subsections:
+- `### Prompt`: the prompt, unchanged.
+- `### Plan changes`: what the user asked to change in the plan (in Ukrainian), or `None`.
+- `### Plan`: this approved plan, unchanged, with every heading 3 levels lower (`#` → `####`, `##` → `#####`, `###` → `######`).
+
+##### Step 1: Theme logic
+
+New `src/utils/theme.ts`:
+- `type Theme = 'light' | 'dark'`, `THEME_STORAGE_KEY = 'theme'`.
+- `getInitialTheme(): Theme`: the value from `localStorage` if it is `'light'` or `'dark'`; else `'dark'` if `window.matchMedia?.('(prefers-color-scheme: dark)').matches`, else `'light'`. `localStorage` access in `try/catch` (it can throw in private mode).
+- `applyTheme(theme)`: `document.documentElement.classList.toggle('dark', theme === 'dark')` and `document.documentElement.style.colorScheme = theme` (native scrollbar and the search field's clear button follow the theme).
+- `saveTheme(theme)`: `localStorage.setItem` in `try/catch`.
+
+`src/index.css`: add `@custom-variant dark (&:where(.dark, .dark *));` so `dark:` classes depend on the `dark` class on `<html>`, not only on the system setting (Tailwind v4 way; `@custom-variant` exists in the installed `tailwindcss` 4.3.5).
+
+`index.html`: a small inline `<script>` in `<head>` with the same logic as `getInitialTheme` + `applyTheme`. It runs before the page paints, so a reload in the dark theme does not flash white.
+
+##### Step 2: Switcher component
+
+New `src/components/ThemeToggle.tsx`:
+- `const [theme, setTheme] = useState(getInitialTheme)`; `useEffect` → `applyTheme(theme)`.
+- On click: switch the theme and `saveTheme` it. The choice is saved only on click, so before the first click the theme follows the system.
+- `<button type="button">`, round, 40×40 px, `aria-label` and `title`: «Увімкнути темну тему» in the light theme, «Увімкнути світлу тему» in the dark theme. Inline SVG icon: moon in the light theme, sun in the dark theme (`aria-hidden`). Focus ring like the other buttons.
+
+`src/App.tsx`: wrap the `h1` in a header row `mx-auto mb-8 grid max-w-6xl grid-cols-[1fr_auto_1fr] items-center`: empty cell, `h1` in the center (unchanged text and `ref`), `ThemeToggle` in the right cell (`justify-self-end`). The `mb-8` moves from the `h1` to the row.
+
+##### Step 3: Dark colors
+
+Add `dark:` classes next to the existing ones. Light colors stay unchanged.
+- `App.tsx`: `main` `dark:bg-slate-900`; `h1` `dark:text-slate-100`; the two «не знайдено» texts `dark:text-slate-400`.
+- `PokemonCard.tsx`: card `dark:bg-slate-800 dark:ring-slate-700`; image placeholder `dark:bg-slate-700 dark:text-slate-400`; `h2` `dark:text-slate-100`; English name `dark:text-slate-400`.
+- `SearchInput.tsx`: label `dark:text-slate-300`; input `dark:bg-slate-800 dark:text-slate-100 dark:ring-slate-700 dark:placeholder:text-slate-500 dark:focus:ring-slate-500`.
+- `Loader.tsx`: text `dark:text-slate-400`; spinner track `dark:border-slate-700` (red part stays).
+- `RetryMessage.tsx`: box `dark:bg-red-950/40 dark:text-red-300 dark:ring-red-900`; button `dark:bg-slate-800 dark:text-red-300 dark:ring-red-800 dark:hover:bg-red-950`.
+- `ScrollToTopButton.tsx`: move SVG colors from `fill`/`stroke` attributes to classes: red half `fill-red-500 dark:fill-red-700`; white parts `fill-white dark:fill-slate-400`; outline and band `stroke-slate-800 fill-slate-800 dark:stroke-slate-950 dark:fill-slate-950`; focus ring `dark:ring-slate-500`.
+
+##### Step 4: Tests
+
+New `src/components/ThemeToggle.test.tsx` (clear `localStorage` and the `dark` class on `<html>` after each test; stub `matchMedia` with `vi.stubGlobal`, as in `ScrollToTopButton.test.tsx`):
+1. No saved value, system light → no `dark` class, label «Увімкнути темну тему».
+2. No saved value, system dark → `dark` class, label «Увімкнути світлу тему».
+3. No `matchMedia` (jsdom default) → light theme, no error.
+4. Saved `'dark'` with system light → dark theme (saved value wins).
+5. Invalid saved value → ignored, system theme used.
+6. Click → `dark` class toggles, label changes, `localStorage` has the new value; second click → back.
+7. Before any click nothing is written to `localStorage`.
+
+`src/App.test.tsx`: one test that the title row has the button «Увімкнути темну тему». Existing tests stay as they are.
+
+##### Verification
+
+1. `npm run lint`, `npx tsc -b`, `npm test`, `npm run build`: all must pass.
+2. Start `npm run dev` in the background.
+3. Claude in Chrome, new tab, dev server URL:
+   - Screenshot in the light theme: button at the top right of the title row.
+   - Click the button: screenshot; with JavaScript check `<html>` has `dark`, `localStorage.theme === 'dark'`, and read computed `background-color` of `main`, a card, the search field, the card title.
+   - Reload: the dark theme stays (class, colors, screenshot).
+   - Scroll down: the poké ball button in dark colors (zoomed screenshot).
+   - Type `zzzz`: the «не знайдено» text is light on dark.
+   - Click again → light theme; reload → light theme stays.
+   - Read the console and list any errors.
+4. Not checked in the browser (only by tests): system-theme default on first visit (the Chrome theme cannot be switched from here; it can be emulated in DevTools only), the error/retry box in the dark theme (hard to cause without changing code), the loader in the dark theme (too fast to see).
+5. Stop the dev server.
+
+##### Decisions
+
+- Theme is set by the `dark` class on `<html>`, not by `prefers-color-scheme` alone, because the user's choice must override the system.
+- Inline script in `index.html` duplicates a few lines of `theme.ts` to avoid a white flash on reload. Cost: the same logic in two places.
+- The choice is saved only after a click. Before it, the page follows the system setting at load time (not live while the page is open).
+- `localStorage` key `theme`.
+- UI text in Ukrainian, like the existing UI.
+- No commit. The user commits after review.
+
+### Code review
+
+**Перший запуск /code-review:** 3 зауваження, усі nit; блокувальних багів немає.
+
+1. nit, `src/App.tsx`: у сітці заголовка `grid-cols-[1fr_auto_1fr]` ліва порожня колонка може стиснутися до 0 px, а права займає 40 px під кнопку; на екрані 320 px заголовок може перенестися або зсунутися від центру (гіпотеза рев'ю, у браузері не перевірено). Рішення: виправити. Зроблено: обидві бічні колонки мають ширину не менше 2.5rem (`minmax(2.5rem,1fr)`).
+2. nit, `src/components/ThemeToggle.tsx`: друга відкрита вкладка не міняє тему, коли її змінили в іншій вкладці; немає слухача події `storage`. Рішення: виправити. Зроблено: слухач `storage`; при зміні ключа `theme` вкладка бере нову тему, при видаленні ключа або очищенні сховища — системну; інші ключі ігноруються.
+3. nit, `src/App.test.tsx`: тести App не очищають після себе стан `<html>` (`colorScheme`, клас `dark`) і `localStorage`, на відміну від `ThemeToggle.test.tsx`. Рішення: виправити через `src/setupTests.ts`. Зроблено: спільний `afterEach` очищає `localStorage`, клас `dark` і `colorScheme`; окремий `afterEach` з `ThemeToggle.test.tsx` прибрано.
+
+### After review
+
+1. Зробити, щоб усі змінені й незакомічені файли були доступні для автоматичного рев'ю.
+2. Виправити всі три зауваження /code-review.
+3. Третє зауваження виправити через `setupTests`.
+
+### Browser check
+
+Усі перевірки — у Chrome на `http://localhost:5173/`, у новій вкладці.
+
+**Після реалізації:**
+- Відкрив сторінку, через 2 с перевірив через JavaScript: тема світла (системна світла, збереженого вибору немає), 20 карток, кнопка «Увімкнути темну тему» 40×40 px угорі праворуч.
+- Зробив скриншот: світла тема, кнопка з місяцем у правому кінці рядка заголовка.
+- Клікнув перемикач: на `<html>` клас `dark`, `localStorage.theme` = `dark`, кнопка «Увімкнути світлу тему»; фон сторінки `slate-900`, поле пошуку `slate-800`, заголовки світлі; фон картки JavaScript показав білим (гіпотеза: прочитав колір під час `transition`).
+- Зробив скриншот: темні фон, картки й поле пошуку, кнопка з сонцем.
+- Перезавантажив сторінку: тема лишилась темна, `localStorage.theme` = `dark`, 20 карток, фон картки `slate-800`.
+- Прокрутив колесом униз, зробив скриншот: темні картки, покебол у правому нижньому куті.
+- Прочитав кольори покебола через JavaScript: червоний `red-700`, замість білого `slate-400`, контур `slate-950`; на збільшеному скриншоті покебол замалий, щоб роздивитись.
+- Прокрутив угору через JavaScript, клікнув у поле, ввів `zzzz`: карток немає, напис «Покемонів за даним іменем не знайдено.» світло-сірий (`slate-400`) на темному фоні; на скриншоті хрестик очищення світлий.
+- Клікнув перемикач: тема світла, `localStorage.theme` = `light`, кнопка «Увімкнути темну тему».
+- Перезавантажив сторінку: тема лишилась світла, фон картки білий, 20 карток.
+- Прочитав консоль: лише `[vite] connecting...` і `[vite] connected.`.
+- Видалив ключ `theme` з `localStorage` через JavaScript.
+
+**Після виправлень рев'ю:**
+- Відкрив сторінку в iframe шириною 320 px, через 1.5 с виміряв через JavaScript: колонки заголовка `40px 193px 40px`, заголовок по центру (зсув 0 px) у 2 рядки, горизонтальної прокрутки немає, кнопка не виходить за край.
+- Відкрив сторінку в iframe шириною 375 px і виміряв так само: колонки `40px 248px 40px`, заголовок по центру (зсув 0 px) у 2 рядки, горизонтальної прокрутки немає, кнопка не виходить за край.

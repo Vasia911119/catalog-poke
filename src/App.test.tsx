@@ -199,6 +199,15 @@ describe('App', () => {
     expect(requestedUrls(fetchMock)).toEqual([getPageUrl(0), getPageUrl(0)])
   })
 
+  it('shows the theme switcher in the title row', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+    const { container } = render(<App />)
+    // A <header> inside <main> has no "banner" role, so it is found by tag.
+    const header = container.querySelector('header')
+    expect(header).toContainElement(screen.getByRole('heading', { level: 1, name: 'Каталог покемонів' }))
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+  })
+
   it('shows an empty-state message when the list is empty', async () => {
     stubApi([])
     render(<App />)
