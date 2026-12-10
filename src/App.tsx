@@ -4,6 +4,7 @@ import { ErrorMessage } from './components/ErrorMessage'
 import { LoadMoreTrigger } from './components/LoadMoreTrigger'
 import { Loader } from './components/Loader'
 import { PokemonCard } from './components/PokemonCard'
+import { PokemonDetailsModal } from './components/PokemonDetailsModal'
 import { RetryMessage } from './components/RetryMessage'
 import { ScrollToTopButton } from './components/ScrollToTopButton'
 import { SearchInput } from './components/SearchInput'
@@ -13,11 +14,14 @@ import { usePokemonPages } from './hooks/usePokemonPages'
 
 const NO_POKEMON: Pokemon[] = []
 
+type Selected = { pokemon: Pokemon; fallbackImageUrls: readonly string[] | undefined; opener: HTMLElement }
+
 function App() {
   const pages = usePokemonPages()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [query, setQuery] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [selected, setSelected] = useState<Selected | null>(null)
   const searching = query.trim() !== ''
   // The full list is loaded only when the user starts to search.
   const all = usePokemonList(searching)
@@ -35,7 +39,12 @@ function App() {
   const renderGrid = (list: Pokemon[]) => (
     <ul className="mx-auto grid max-w-6xl grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
       {list.map((pokemon) => (
-        <PokemonCard key={pokemon.id} pokemon={pokemon} fallbackImageUrls={fallbacks.get(pokemon.id)} />
+        <PokemonCard
+          key={pokemon.id}
+          pokemon={pokemon}
+          fallbackImageUrls={fallbacks.get(pokemon.id)}
+          onSelect={(_, opener) => setSelected({ pokemon, fallbackImageUrls: fallbacks.get(pokemon.id), opener })}
+        />
       ))}
     </ul>
   )
@@ -104,6 +113,14 @@ function App() {
         </>
       )}
       <ScrollToTopButton focusTargetRef={headingRef} />
+      {selected && (
+        <PokemonDetailsModal
+          pokemon={selected.pokemon}
+          fallbackImageUrls={selected.fallbackImageUrls}
+          returnFocusTo={selected.opener}
+          onClose={() => setSelected(null)}
+        />
+      )}
     </main>
   )
 }

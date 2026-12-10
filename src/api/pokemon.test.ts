@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  fetchPokemonDetails,
   fetchPokemonList,
   fetchPokemonPage,
   filterPokemonByName,
   getBaseName,
+  getDetailsUrl,
   getFallbackImageUrls,
   getIdFromUrl,
   getImageUrl,
@@ -55,6 +57,30 @@ describe('fetchPokemonList', () => {
 
     expect(list.map((p) => p.name)).toEqual(['bulbasaur', 'ivysaur'])
     expect(console.warn).toHaveBeenCalledOnce()
+  })
+
+  it('skips malformed entries instead of failing the whole list', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            results: [
+              null,
+              { name: 'no-url' },
+              { name: 42, url: 'https://pokeapi.co/api/v2/pokemon/3/' },
+              { name: 'ivysaur', url: 'https://pokeapi.co/api/v2/pokemon/2/' },
+            ],
+          }),
+        ),
+      ),
+    )
+
+    const list = await fetchPokemonList()
+
+    expect(list.map((p) => p.name)).toEqual(['ivysaur'])
+    expect(console.warn).toHaveBeenCalledTimes(3)
   })
 
   it('fills the Ukrainian name of each Pokémon', async () => {
@@ -253,3 +279,121 @@ function stubHangingFetch() {
     ),
   )
 }
+
+describe('fetchPokemonDetails', () => {
+  const stubResponse = (body: unknown, status = 200) => {
+    const fetchMock = vi.fn((_url: string) => Promise.resolve(Response.json(body, { status })))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('requests /pokemon/{id} and converts units, sorts types by slot', async () => {
+    const fetchMock = stubResponse({
+      height: 7,
+      weight: 69,
+      base_experience: 64,
+      types: [
+        { slot: 2, type: { name: 'poison' } },
+        { slot: 1, type: { name: 'grass' } },
+      ],
+      abilities: [
+        { ability: { name: 'overgrow' }, is_hidden: false },
+        { ability: { name: 'chlorophyll' }, is_hidden: true },
+      ],
+      stats: [
+        { base_stat: 45, stat: { name: 'hp' } },
+        { base_stat: 49, stat: { name: 'attack' } },
+      ],
+    })
+
+    const details = await fetchPokemonDetails(1)
+
+    expect(fetchMock.mock.calls[0][0]).toBe(getDetailsUrl(1))
+    expect(getDetailsUrl(1)).toBe('https://pokeapi.co/api/v2/pokemon/1')
+    expect(details).toEqual({
+      id: 1,
+      types: ['grass', 'poison'],
+      heightM: 0.7,
+      weightKg: 6.9,
+      baseExperience: 64,
+      abilities: [
+        { name: 'overgrow', hidden: false },
+        { name: 'chlorophyll', hidden: true },
+      ],
+      stats: [
+        { name: 'hp', value: 45 },
+        { name: 'attack', value: 49 },
+      ],
+    })
+  })
+
+  it('turns missing, null and non-positive values into null and missing arrays into empty ones', async () => {
+    stubResponse({ height: 0, weight: 'heavy', base_experience: null })
+
+    expect(await fetchPokemonDetails(10081)).toEqual({
+      id: 10081,
+      types: [],
+      heightM: null,
+      weightKg: null,
+      baseExperience: null,
+      abilities: [],
+      stats: [],
+    })
+  })
+
+  it('drops entries without a name or without a numeric stat', async () => {
+    stubResponse({
+      types: [{ slot: 1, type: null }, { slot: 2, type: { name: '' } }, { slot: 3, type: { name: 'fire' } }],
+      abilities: [{ ability: {} }, null, { ability: { name: 'blaze' } }],
+      stats: [{ base_stat: null, stat: { name: 'hp' } }, { base_stat: 52, stat: {} }, { base_stat: 65, stat: { name: 'speed' } }],
+    })
+
+    const details = await fetchPokemonDetails(4)
+
+    expect(details.types).toEqual(['fire'])
+    expect(details.abilities).toEqual([{ name: 'blaze', hidden: false }])
+    expect(details.stats).toEqual([{ name: 'speed', value: 65 }])
+  })
+
+  it('rejects when the response is not ok', async () => {
+    stubResponse({}, 404)
+    await expect(fetchPokemonDetails(1)).rejects.toThrow('status 404')
+  })
+
+  it('rejects when the response is not an object', async () => {
+    stubResponse(null)
+    await expect(fetchPokemonDetails(1)).rejects.toThrow('not an object')
+  })
+})
+
+describe('fetchPokemonDetails duplicates', () => {
+  it('keeps each type, ability and stat name once (they are list keys), the first one wins', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          Response.json({
+            types: [
+              { slot: 1, type: { name: 'fire' } },
+              { slot: 2, type: { name: 'fire' } },
+            ],
+            abilities: [
+              { ability: { name: 'blaze' }, is_hidden: false },
+              { ability: { name: 'blaze' }, is_hidden: true },
+            ],
+            stats: [
+              { base_stat: 39, stat: { name: 'hp' } },
+              { base_stat: 99, stat: { name: 'hp' } },
+            ],
+          }),
+        ),
+      ),
+    )
+
+    const details = await fetchPokemonDetails(4)
+
+    expect(details.types).toEqual(['fire'])
+    expect(details.abilities).toEqual([{ name: 'blaze', hidden: false }])
+    expect(details.stats).toEqual([{ name: 'hp', value: 39 }])
+  })
+})

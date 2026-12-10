@@ -1,7 +1,7 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { API_URL, getImageUrl, getPageUrl } from './api/pokemon'
+import { API_URL, getDetailsUrl, getImageUrl, getPageUrl } from './api/pokemon'
 
 const makeNames = (count: number) => Array.from({ length: count }, (_, i) => `pokemon-${i + 1}`)
 const NAMES = makeNames(20)
@@ -393,5 +393,33 @@ describe('App', () => {
       search('pokemon-')
       await expectCards(20)
     })
+  })
+})
+
+describe('App details modal', () => {
+  it('opens the details of a clicked card and returns focus to it on close', async () => {
+    const listMock = stubApi(NAMES)
+    const fetchMock = vi.fn((input: string) =>
+      input === getDetailsUrl(3)
+        ? Promise.resolve(Response.json({ height: 10, types: [{ slot: 1, type: { name: 'water' } }] }))
+        : listMock(input),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+
+    const card = await screen.findByRole('button', { name: 'Покемон-3' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    // No card.focus() first: Safari does not focus a button on a mouse click either.
+    fireEvent.click(card)
+
+    const dialog = screen.getByRole('dialog', { name: 'Покемон-3' })
+    expect(dialog).toHaveTextContent('№ 3')
+    expect(await within(dialog).findByText('Водяний')).toBeInTheDocument()
+    expect(dialog).toHaveTextContent('Зріст1 м')
+    expect(fetchMock.mock.calls.map(([url]) => url)).toContain(getDetailsUrl(3))
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(card).toHaveFocus()
   })
 })

@@ -513,3 +513,172 @@ New `src/components/ThemeToggle.test.tsx` (clear `localStorage` and the `dark` c
 **Після виправлень рев'ю:**
 - Відкрив сторінку в iframe шириною 320 px, через 1.5 с виміряв через JavaScript: колонки заголовка `40px 193px 40px`, заголовок по центру (зсув 0 px) у 2 рядки, горизонтальної прокрутки немає, кнопка не виходить за край.
 - Відкрив сторінку в iframe шириною 375 px і виміряв так само: колонки `40px 248px 40px`, заголовок по центру (зсув 0 px) у 2 рядки, горизонтальної прокрутки немає, кнопка не виходить за край.
+
+## Feature 4
+
+### Prompt
+
+Додай деталі картки, тобто при икліку на картку відкривається модалка з докладними даними про елемент.
+Вікно закривається кнопкою, клавішею Esc і кліком поза ним. У вікні немає undefined, null і порожніх полів.
+Готово коли при кліку на картку відкривається модалка з докладним вмістом картки, перевірити можна в браузері.
+Перевір результат у браузері: покажи, що перевірив, що побачив і чого не перевірив.
+Якщо в консолі є помилки, наведи їх.
+Перед планом спитай мене про все, що незрозуміло.
+Після затвердження плану спершу створи в NOTES.md розділ «Feature 4» з підрозділами Prompt, Plan changes і Plan.
+У Prompt встав цей промпт без змін.
+У Plan changes перелічи українською, що я просив змінити в плані, або напиши None.
+У Plan встав затверджений план без змін, тільки зроби його заголовки на три рівні нижчими.
+
+### Plan changes
+
+None
+
+### Plan
+
+#### Plan: Pokémon details modal
+
+##### Context
+
+A card shows only the image, the Ukrainian name and the English name. The user wants a click on a card to open a modal with detailed data. The modal closes with a button, the Esc key and a click outside it. The modal never shows `undefined`, `null` or empty fields.
+
+Answers from the user:
+- Fields: number, Ukrainian and English name, image, types, height, weight, abilities, base experience, base stats. One request to `https://pokeapi.co/api/v2/pokemon/{id}`.
+- Language: types and stat names in Ukrainian (hand-written dictionary); abilities in English, as the API gives them.
+- Base stats: name, number and a horizontal bar (max 255).
+
+##### Step 0: NOTES.md
+
+Before any code, add the section `## Feature 4` to `NOTES.md` (after Feature 3) with subsections:
+- `### Prompt`: the prompt, unchanged.
+- `### Plan changes`: what the user asked to change in the plan (in Ukrainian), or `None`.
+- `### Plan`: this approved plan, unchanged, with every heading 3 levels lower (`#` → `####`, `##` → `#####`, `###` → `######`).
+
+##### Step 1: Data layer
+
+`src/api/pokemon.ts`:
+- Move the timeout + abort + `fetch` + `response.ok` logic of `fetchList` into a private helper `fetchJson(url, signal, timeoutMs): Promise<unknown>`. `fetchList` uses it; its behavior does not change.
+- Type `PokemonDetails = { id, types: string[], heightM: number | null, weightKg: number | null, baseExperience: number | null, abilities: { name: string; hidden: boolean }[], stats: { name: string; value: number }[] }`.
+- `getDetailsUrl(id)` → `https://pokeapi.co/api/v2/pokemon/{id}`.
+- `fetchPokemonDetails(id, signal?, timeoutMs?)`: parses the response defensively. Types sorted by `slot`. Height (decimetres) / 10, weight (hectograms) / 10. A value that is missing, not a number, or not > 0 becomes `null` (`base_experience` is `null` for some forms). Entries without a name are dropped.
+
+New `src/data/ukrainianTerms.ts`:
+- `TYPE_NAMES`: the 18 types (`fire` → «Вогняний», `water` → «Водяний», `grass` → «Трав'яний», …).
+- `STAT_NAMES`: `hp` → «Здоров'я», `attack` → «Атака», `defense` → «Захист», `special-attack` → «Спец. атака», `special-defense` → «Спец. захист», `speed` → «Швидкість».
+- A name not in the dictionary is shown as the capitalized English name, so the field is never empty.
+
+##### Step 2: Image component
+
+Extract the image-with-fallbacks logic from `src/components/PokemonCard.tsx` into `src/components/PokemonImage.tsx` (props: `pokemon`, `fallbackImageUrls`, `size`). The card uses it with 160 px; the modal uses it with a larger size. Card behavior does not change; its existing tests stay.
+
+##### Step 3: Card click
+
+`PokemonCard.tsx`: new prop `onSelect(pokemon)`. The content of the `<li>` goes into a `<button type="button">` (full card area, `cursor-pointer`, focus ring), so the card opens with a mouse, Enter or Space.
+
+`src/App.tsx`: state `selected: { pokemon, fallbackImageUrls } | null`. `renderGrid` passes `onSelect`. When `selected` is set, render `<PokemonDetailsModal>`.
+
+##### Step 4: Modal
+
+New `src/hooks/usePokemonDetails.ts`: loads `fetchPokemonDetails(id)` with an `AbortController`, same pattern as `usePokemonList` (`loading` / `error` / `success`, `retry`).
+
+New `src/components/PokemonDetailsModal.tsx` (custom overlay; jsdom has no `HTMLDialogElement.showModal`, so the native `<dialog>` cannot be tested):
+- Fixed overlay `bg-black/50`; panel `role="dialog"`, `aria-modal="true"`, `aria-labelledby` the title; scrolls inside if taller than the window; light and dark colors.
+- Closes: button «×» (`aria-label="Закрити"`), `Escape` key (`keydown` listener on `document`), click on the overlay itself (not on the panel).
+- On open: focus on the close button, page scroll locked (`overflow: hidden` on `<body>`). Tab stays inside the panel. On close: focus back to the card that opened it, scroll restored.
+- Header: Ukrainian name, English name, «№ {id}». Shown at once from the card data.
+- While loading: `Loader`. On error: `RetryMessage` «Не вдалося завантажити дані покемона.» with retry.
+- On success, each block only if it has data:
+  - Types as colored chips.
+  - `<dl>`: «Зріст» `0,7 м`, «Вага» `6,9 кг`, «Базовий досвід» `64` (numbers with `uk-UA` format).
+  - «Здібності»: list; hidden ability with «(прихована)». Names: hyphen → space, first letter capitalized (`solar-power` → «Solar power»).
+  - «Базові характеристики»: name, number, bar width `value / 255`.
+
+##### Step 5: Tests
+
+- `src/api/pokemon.test.ts`: `fetchPokemonDetails` — units, type order by slot, `null` base experience → `null`, missing arrays → empty, entries without name dropped, non-ok response throws.
+- New `src/components/PokemonDetailsModal.test.tsx` (stub `fetch`):
+  1. Loader, then the data: types and stats in Ukrainian, height, weight, abilities, hidden ability mark.
+  2. Response with `base_experience: null`, no abilities → no «Базовий досвід», no «Здібності»; the text has no `undefined`, `null`, `NaN`.
+  3. Closes by the button, by `Escape`, by a click on the overlay; does not close by a click inside the panel.
+  4. Error → retry → data.
+- `src/App.test.tsx`: click a card → dialog with its name and a request to `getDetailsUrl(id)`; close → focus back on the card. Existing tests stay.
+
+##### Verification
+
+1. `npm run lint`, `npx tsc -b`, `npm test`, `npm run build`: all must pass.
+2. Start `npm run dev` in the background.
+3. Claude in Chrome, new tab, dev server URL:
+   - Click the Bulbasaur card: screenshot of the modal; with JavaScript read the dialog text and check it has no `undefined`, `null`, `NaN` and no empty `dd`/list.
+   - Close with «×»; open again, press Esc; open again, click outside the panel; each time check the dialog is gone. Click inside the panel: it stays.
+   - Open a form card from search (for example `pikachu-belle` or another with `base_experience: null`): empty fields are hidden.
+   - Dark theme: screenshot of the modal.
+   - Read the console and list any errors; read the network request to `/pokemon/{id}`.
+4. Not checked in the browser (only by tests): the error/retry state in the modal (hard to cause without changing code), the loader (likely too fast to see).
+5. Stop the dev server.
+
+##### Decisions
+
+- Custom overlay instead of native `<dialog>`, because jsdom cannot run `showModal` in tests.
+- Details are not cached: opening the same card again makes a new request (the browser HTTP cache may serve it).
+- Ability names stay in English, as the user chose.
+- Small refactor in `pokemon.ts` (`fetchJson`) and `PokemonCard.tsx` (`PokemonImage`) to reuse code, without behavior change.
+- UI text in Ukrainian, like the existing UI.
+- No commit. The user commits after review.
+
+### Code review
+
+**Перший запуск /code-review:** 7 зауважень: 2 important, 4 nit, 1 pre_existing.
+
+1. important, `src/components/PokemonDetailsModal.tsx`: фокус може вийти з модалки на сторінку за нею. Перехоплення Tab працювало лише тоді, коли фокус усередині вікна, а після кліку «Спробувати ще» кнопка зникає і фокус переходить на `<body>`. Рішення: виправити. Зроблено: Tab обробляється на рівні `document`; коли сфокусований елемент зникає, фокус переходить на вікно (`tabIndex={-1}`).
+2. important, `src/components/PokemonDetailsModal.tsx`: у Safari після закриття фокус може не повернутися на картку, бо Safari не ставить фокус на кнопку при кліку мишею. Рішення: виправити. Зроблено: картка передає свою кнопку в `onSelect`, `App` передає її в модалку як `returnFocusTo`.
+3. nit, `src/components/PokemonDetailsModal.tsx`: коли модалка відкривається, смуга прокрутки зникає і сторінка зсувається вбік (рев'ю оцінило зсув у 15–17 px у Windows). Рішення: виправити. Зроблено: `<body>` отримує відступ праворуч на ширину смуги прокрутки.
+4. nit, `src/components/PokemonDetailsModal.tsx`: Esc закриває модалку і під час введення через IME, і тоді, коли інший обробник уже обробив клавішу. Рішення: виправити. Зроблено: при `isComposing` або `defaultPrevented` модалка не закривається.
+5. nit, `src/components/PokemonDetailsModal.tsx`: сторінка за модалкою не позначена `inert`, програми читання з екрана можуть до неї дійти. Рішення: виправити. Зроблено: модалка рендериться через портал у `<body>`, решта сторінки отримує `inert`, поки модалка відкрита.
+6. nit, `src/components/PokemonDetailsModal.tsx`: ключі списків — назви; якщо API поверне повтор, React покаже попередження про однакові ключі. Номер рядка в рев'ю був неправильний. Рішення: виправити. Зроблено: `fetchPokemonDetails` залишає кожну назву типу, здібності й характеристики один раз, перша перемагає.
+7. pre_existing, `src/api/pokemon.ts`: `fetchList` падає з `TypeError`, якщо в `results` є `null`. Номер рядка в рев'ю був неправильний. Рішення: виправити. Зроблено: такі записи пропускаються з `console.warn`.
+
+### After review
+
+1. Зробити, щоб усі змінені й незакомічені файли були доступні для автоматичного рев'ю.
+2. Виправити всі зауваження /code-review.
+
+### Browser check
+
+Усі перевірки — у Chrome на `http://localhost:5173/`, у новій вкладці.
+
+**Після реалізації:**
+- Відкрив сторінку, зробив скриншот: сітка карток з картинками й іменами.
+- Клікнув на картинку Бульбазавра, зробив скриншот: модалка з № 1, «Бульбазавр / Bulbasaur», типами «Трав'яний» і «Отруйний», зростом 0,7 м, вагою 6,9 кг, базовим досвідом 64, здібностями Overgrow і Chlorophyll (прихована), 6 характеристиками зі смужками.
+- Прочитав текст модалки через JavaScript: немає `undefined`, `null`, `NaN`, порожніх `dt`, `dd` і `li` немає; фокус на «Закрити»; у `<body>` `overflow: hidden`.
+- Клікнув усередині вікна на порожнє місце: модалка лишилась відкритою.
+- Клікнув «×»: модалка закрилась, фокус на картці «Бульбазавр», `overflow` прибрано.
+- Клікнув картку Чармандера, натиснув Esc: модалка закрилась, фокус на картці «Чармандер».
+- Клікнув картку Чармілеона, клікнув поза вікном: модалка закрилась, фокус на картці «Чармілеон».
+- Через JavaScript запросив у PokeAPI 4 форми Pikachu і Venusaur: у всіх є базовий досвід, зріст, вага й здібності.
+- Через JavaScript запросив у PokeAPI ще 17 ID: форм без даних не знайшов.
+- Через JavaScript запросив ще 20 ID: у `clefable-mega` (10278) `base_experience: null`.
+- Клікнув у поле пошуку через пошук елемента, ввів `clefable-mega`, зробив скриншот: одна картка «Клефейбл-мега».
+- Клікнув картку, прочитав текст модалки через JavaScript: рядка «Базовий досвід» немає, решта полів є; немає `undefined`, `null`, `NaN` і порожніх `dt`, `dd`, `li`.
+- Натиснув Esc, клікнув перемикач теми, клікнув картку, зробив скриншот: модалка в темних кольорах.
+- Прочитав консоль: лише `[vite] connecting...` і `[vite] connected.`.
+- Прочитав мережу: запитів до `/pokemon/{id}` не записано, бо відстеження почалось після них.
+- Клікнув «×», знову клікнув картку, прочитав мережу: запит `/pokemon/10278` один раз скасовано (`ERR_ABORTED`), другий повернув 200.
+- Через JavaScript надіслав Esc і видалив ключ `theme` з `localStorage`.
+
+**Після центрування хрестика і зміни наведення на картку:**
+- Відкрив сторінку, навів курсор на картку Івізавра, через JavaScript прочитав стиль: `scale` 1.05, червона обводка 2 px, тінь; на збільшеному скриншоті видно червону обводку.
+- Клікнув картку, виміряв кнопку закриття через JavaScript: кнопка 36×36 px, хрестик 20×20 px, зсув центру 0 px по обох осях.
+- Навів курсор на «×», прочитав стиль через JavaScript: `rotate` 180deg, перехід 0,3 с; на збільшеному скриншоті хрестик замалий, щоб роздивитись.
+- Прочитав консоль: помилок немає.
+
+**Після виправлення повороту хрестика:**
+- Відкрив сторінку, клікнув картку Бульбазавра, прочитав стиль кнопки через JavaScript: перехід `rotate, background-color, color`, тривалість 0.7s.
+- Навів курсор на «×», записав кут на кожному кадрі: плавно 0° → 15° → 93° → 149° → 172° до кінця запису; через 1,5 с кут 180°.
+- Прочитав консоль: помилок немає.
+
+**Після виправлень рев'ю:**
+- Відкрив сторінку, виміряв через JavaScript: смуга прокрутки 15 px, перша картка на x = 376,5 px.
+- Клікнув картку Бульбазавра, виміряв через JavaScript: у `<body>` відступ праворуч 15 px і `overflow: hidden`, картка на x = 376,5 px, модалка в `<body>`, `#root` має `inert`, фокус на «Закрити».
+- Натиснув Tab тричі: фокус на «Закрити».
+- Натиснув Shift+Tab: фокус на «Закрити».
+- Натиснув Esc: модалка закрилась, фокус на картці «Бульбазавр», `inert`, відступ і `overflow` прибрано; картка на x = 371 px (гіпотеза: збільшення при наведенні, курсор лишився на картці).
+- Прочитав консоль: помилок немає.

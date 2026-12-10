@@ -75,6 +75,28 @@ export function fetchPokemonPage(
 }
 
 async function fetchList(url: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<PokemonPage> {
+  const data = (await fetchJson(url, signal, timeoutMs)) as Partial<PokemonListResponse> | null
+  if (!data || !Array.isArray(data.results)) {
+    throw new Error('Unexpected PokeAPI response: "results" is not an array')
+  }
+  const items = (data.results as unknown[]).flatMap((entry) => {
+    if (!isRecord(entry) || typeof entry.name !== 'string' || typeof entry.url !== 'string') {
+      console.warn('Skipping a malformed entry in the PokeAPI list:', entry)
+      return []
+    }
+    const { name, url: itemUrl } = entry
+    const id = getIdFromUrl(itemUrl)
+    if (id === null) {
+      console.warn(`Skipping Pokémon "${name}": cannot read ID from URL ${itemUrl}`)
+      return []
+    }
+    return [{ id, name, ukName: getUkrainianName(name), imageUrl: getImageUrl(id) }]
+  })
+  return { items, count: data.results.length, hasMore: typeof data.next === 'string' }
+}
+
+/** GET `url` and parse JSON, with a timeout. Throws when the response is not ok. */
+async function fetchJson(url: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<unknown> {
   // One controller aborted by both the timeout and the caller's signal.
   // AbortSignal.any is not used: it is missing in some browsers that Vite's default build target supports.
   const controller = new AbortController()
@@ -94,22 +116,109 @@ async function fetchList(url: string, signal: AbortSignal | undefined, timeoutMs
     if (!response.ok) {
       throw new Error(`PokeAPI request failed with status ${response.status}`)
     }
-    const data = (await response.json()) as Partial<PokemonListResponse> | null
-    if (!data || !Array.isArray(data.results)) {
-      throw new Error('Unexpected PokeAPI response: "results" is not an array')
-    }
-    const items = data.results.flatMap(({ name, url: itemUrl }) => {
-      const id = getIdFromUrl(itemUrl)
-      if (id === null) {
-        console.warn(`Skipping Pokémon "${name}": cannot read ID from URL ${itemUrl}`)
-        return []
-      }
-      return [{ id, name, ukName: getUkrainianName(name), imageUrl: getImageUrl(id) }]
-    })
-    return { items, count: data.results.length, hasMore: typeof data.next === 'string' }
+    return await response.json()
   } finally {
     clearTimeout(timeoutId)
     signal?.removeEventListener('abort', abortFromCaller)
+  }
+}
+
+export type PokemonDetails = {
+  id: number
+  /** API type names ("grass", "poison"), in slot order. */
+  types: string[]
+  /** Null when the API gives no positive value. */
+  heightM: number | null
+  weightKg: number | null
+  baseExperience: number | null
+  /** API ability names ("solar-power"). */
+  abilities: { name: string; hidden: boolean }[]
+  /** API stat names ("special-attack") with their base values. */
+  stats: { name: string; value: number }[]
+}
+
+export function getDetailsUrl(id: number): string {
+  return `${LIST_URL}/${id}`
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/** The value if it is a finite number > 0, else null. */
+function positive(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/** The items with a name not seen before; the first item with each name is kept. */
+function uniqueByName<T extends { name: string }>(items: T[]): T[] {
+  const seen = new Set<string>()
+  return items.filter(({ name }) => !seen.has(name) && seen.add(name))
+}
+
+/** `item[key].name` if it is a non-empty string, else null. */
+function nestedName(item: unknown, key: string): string | null {
+  if (!isRecord(item)) return null
+  const inner = item[key]
+  if (!isRecord(inner)) return null
+  return typeof inner.name === 'string' && inner.name !== '' ? inner.name : null
+}
+
+/**
+ * Details of one Pokémon. Missing or invalid values become null or are dropped,
+ * so the UI never has to show "undefined" or "null".
+ */
+export async function fetchPokemonDetails(
+  id: number,
+  signal?: AbortSignal,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<PokemonDetails> {
+  const data = await fetchJson(getDetailsUrl(id), signal, timeoutMs)
+  if (!isRecord(data)) {
+    throw new Error('Unexpected PokeAPI response: details are not an object')
+  }
+
+  const types = asArray(data.types)
+    .flatMap((item) => {
+      const name = nestedName(item, 'type')
+      if (name === null) return []
+      const slot = isRecord(item) && typeof item.slot === 'number' ? item.slot : Number.MAX_SAFE_INTEGER
+      return [{ name, slot }]
+    })
+    .sort((a, b) => a.slot - b.slot)
+  // Names are list keys in the UI, so each name appears once.
+  const typeNames = uniqueByName(types).map(({ name }) => name)
+
+  const abilities = uniqueByName(
+    asArray(data.abilities).flatMap((item) => {
+      const name = nestedName(item, 'ability')
+      return name === null ? [] : [{ name, hidden: isRecord(item) && item.is_hidden === true }]
+    }),
+  )
+
+  const stats = uniqueByName(
+    asArray(data.stats).flatMap((item) => {
+      const name = nestedName(item, 'stat')
+      const value = isRecord(item) ? item.base_stat : undefined
+      return name === null || typeof value !== 'number' || !Number.isFinite(value) ? [] : [{ name, value }]
+    }),
+  )
+
+  const height = positive(data.height)
+  const weight = positive(data.weight)
+  return {
+    id,
+    types: typeNames,
+    // The API gives height in decimetres and weight in hectograms.
+    heightM: height === null ? null : height / 10,
+    weightKg: weight === null ? null : weight / 10,
+    baseExperience: positive(data.base_experience),
+    abilities,
+    stats,
   }
 }
 
