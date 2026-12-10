@@ -240,13 +240,28 @@ describe('App', () => {
     expect(requestedUrls(fetchMock)).toEqual([getPageUrl(0), getPageUrl(0)])
   })
 
-  it('shows the theme switcher in the title row', () => {
+  it('shows the header with the heading, search and theme switcher while the list is loading', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
-    const { container } = render(<App />)
-    // A <header> inside <main> has no "banner" role, so it is found by tag.
-    const header = container.querySelector('header')
-    expect(header).toContainElement(screen.getByRole('heading', { level: 1, name: 'Каталог покемонів' }))
+    render(<App />)
+    // Outside <main>, so the <header> gets the "banner" role.
+    const header = screen.getByRole('banner')
+    const heading = screen.getByRole('heading', { level: 1, name: 'Каталог покемонів' })
+    expect(header).toContainElement(heading)
+    expect(header).toContainElement(screen.getByLabelText('Пошук за іменем'))
     expect(header).toContainElement(screen.getByRole('button', { name: 'Увімкнути темну тему' }))
+    // The Poké Ball logo.
+    expect(header.querySelector('svg')).not.toBeNull()
+    // The scroll-to-top button still moves focus to the heading.
+    expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('keeps the search field in the header when the list fails to load', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    render(<App />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(ERROR_TEXT)
+    expect(screen.getByRole('banner')).toContainElement(screen.getByLabelText('Пошук за іменем'))
   })
 
   it('shows an empty-state message when the list is empty', async () => {

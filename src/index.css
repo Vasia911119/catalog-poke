@@ -2,3 +2,87 @@
 
 /* dark: classes follow the "dark" class on <html>, set by the theme switcher. */
 @custom-variant dark (&:where(.dark, .dark *));
+
+/* The scroll-to-top ball turns like a planet on hover: the round silhouette stays in place,
+   the button orbits across the face, passes behind the ball and comes back from the other side.
+   One keyframe cycle is one full turn; translateX is in SVG user units (the ball is 100x100). */
+@keyframes planet-spin {
+  0% {
+    transform: translateX(0) scaleX(1);
+    opacity: 1;
+  }
+  12.5% {
+    transform: translateX(31px) scaleX(0.71);
+    opacity: 1;
+  }
+  24% {
+    transform: translateX(44px) scaleX(0.1);
+    opacity: 1;
+  }
+  /* Hidden as soon as it slips behind the right edge. */
+  26% {
+    transform: translateX(44px) scaleX(0.02);
+    opacity: 0;
+  }
+  /* Behind the ball, at the far side of the equator. */
+  50% {
+    transform: translateX(0) scaleX(1);
+    opacity: 0;
+  }
+  74% {
+    transform: translateX(-44px) scaleX(0.02);
+    opacity: 0;
+  }
+  /* Reappears from behind the left edge. */
+  76% {
+    transform: translateX(-44px) scaleX(0.1);
+    opacity: 1;
+  }
+  87.5% {
+    transform: translateX(-31px) scaleX(0.71);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(0) scaleX(1);
+    opacity: 1;
+  }
+}
+
+/* Scrollbar in the page style: a rounded red thumb on a track the color of the page
+   background. The colors live in custom properties so the bare ::-webkit-scrollbar
+   selectors (they also style the page scrollbar) follow the dark class on <html>. */
+:root {
+  --scrollbar-thumb: var(--color-red-600);
+  --scrollbar-thumb-hover: var(--color-red-700);
+  --scrollbar-track: var(--color-slate-100);
+}
+html.dark {
+  /* A slightly lighter red than the dark header, so the thumb stays visible on the dark track. */
+  --scrollbar-thumb: var(--color-red-700);
+  --scrollbar-thumb-hover: var(--color-red-800);
+  --scrollbar-track: var(--color-slate-900);
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border: 3px solid var(--scrollbar-track);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+/* Browsers without ::-webkit-scrollbar (Firefox) get the standard properties instead. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}

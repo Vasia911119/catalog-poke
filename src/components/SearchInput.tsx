@@ -5,8 +5,8 @@ type Props = {
 
 export function SearchInput({ value, onChange }: Props) {
   return (
-    <div className="mx-auto mb-8 max-w-md">
-      <label htmlFor="pokemon-search" className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+    <div className="w-full">
+      <label htmlFor="pokemon-search" className="mb-2 block text-sm font-medium text-white">
         Пошук за іменем
       </label>
       <input

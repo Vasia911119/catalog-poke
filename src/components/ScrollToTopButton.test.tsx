@@ -84,24 +84,60 @@ describe('ScrollToTopButton', () => {
     expect(getButton()).toHaveClass('opacity-70', 'hover:opacity-100')
   })
 
-  describe('spin while the page scrolls up', () => {
+  describe('spin while the page scrolls', () => {
     const getBall = () => getButton()!.querySelector('svg')!
 
     it('spins counterclockwise while scrolling up and stops when scrolling stops', () => {
       vi.useFakeTimers()
       render(<ScrollToTopButton />)
       scrollPageTo(1000)
-      expect(getBall()).not.toHaveAttribute('data-scrolling-up')
+      expect(getBall()).toHaveAttribute('data-spin', 'clockwise')
 
       scrollPageTo(900)
-      expect(getBall()).toHaveAttribute('data-scrolling-up', 'true')
+      expect(getBall()).toHaveAttribute('data-spin', 'counterclockwise')
       expect(getBall()).toHaveClass('motion-safe:animate-spin', 'motion-safe:[animation-direction:reverse]')
 
       act(() => {
         vi.advanceTimersByTime(SCROLL_STOP_MS)
       })
-      expect(getBall()).not.toHaveAttribute('data-scrolling-up')
+      expect(getBall()).not.toHaveAttribute('data-spin')
       expect(getBall()).not.toHaveClass('motion-safe:animate-spin')
+    })
+
+    it('spins clockwise while scrolling down and stops when scrolling stops', () => {
+      vi.useFakeTimers()
+      render(<ScrollToTopButton />)
+      scrollPageTo(900)
+      expect(getBall()).toHaveAttribute('data-spin', 'clockwise')
+      expect(getBall()).toHaveClass('motion-safe:animate-spin')
+      expect(getBall()).not.toHaveClass('motion-safe:[animation-direction:reverse]')
+
+      act(() => {
+        vi.advanceTimersByTime(SCROLL_STOP_MS)
+      })
+      expect(getBall()).not.toHaveAttribute('data-spin')
+      expect(getBall()).not.toHaveClass('motion-safe:animate-spin')
+    })
+
+    it('turns like a planet on hover, with the silhouette staying round', () => {
+      vi.useFakeTimers()
+      render(<ScrollToTopButton />)
+      scrollPageTo(900)
+      const getOrbit = () => getBall().querySelector('g')!
+
+      // While the page scrolls, the scroll spin wins over the planet turn.
+      expect(getOrbit()).not.toHaveClass(
+        'motion-safe:group-hover:animate-[planet-spin_3s_linear_infinite]',
+      )
+
+      act(() => {
+        vi.advanceTimersByTime(SCROLL_STOP_MS)
+      })
+      expect(getOrbit()).toHaveClass('motion-safe:group-hover:animate-[planet-spin_3s_linear_infinite]')
+      // The ball itself never flips in the screen plane on hover.
+      expect(getBall()).not.toHaveClass('motion-safe:animate-spin')
+      // The static lighting overlay that makes the ball read as a sphere is there.
+      expect(getBall().parentElement?.querySelectorAll('svg')).toHaveLength(2)
     })
 
     it('keeps spinning while scroll events keep coming', () => {
@@ -118,15 +154,21 @@ describe('ScrollToTopButton', () => {
         vi.advanceTimersByTime(SCROLL_STOP_MS - 50)
       })
 
-      expect(getBall()).toHaveAttribute('data-scrolling-up', 'true')
+      expect(getBall()).toHaveAttribute('data-spin', 'counterclockwise')
     })
 
-    it('does not spin while scrolling down', () => {
+    it('switches from clockwise to counterclockwise when the direction changes', () => {
+      vi.useFakeTimers()
       render(<ScrollToTopButton />)
       scrollPageTo(900)
-      scrollPageTo(1000)
+      expect(getBall()).toHaveAttribute('data-spin', 'clockwise')
 
-      expect(getBall()).not.toHaveAttribute('data-scrolling-up')
+      scrollPageTo(1000)
+      expect(getBall()).toHaveAttribute('data-spin', 'clockwise')
+
+      scrollPageTo(950)
+      expect(getBall()).toHaveAttribute('data-spin', 'counterclockwise')
+      expect(getBall()).toHaveClass('motion-safe:[animation-direction:reverse]')
     })
   })
 })
