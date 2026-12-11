@@ -1,5 +1,9 @@
 # Notes
 
+## Deployment
+
+GitHub Pages: https://vasia911119.github.io/catalog-poke/
+
 ## Feature 1
 
 ### Prompt
